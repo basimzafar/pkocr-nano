@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+# data & artifacts (too large for git)
+data/raw/
+data/synthetic/
+data/real/
+checkpoints/
+runs/
+outputs/
+*.pt
+*.pth
+*.onnx
+*.lmdb
