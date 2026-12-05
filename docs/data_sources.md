@@ -10,22 +10,27 @@ that come with any dataset or tool are never used.
 
 ## Fonts (synthetic rendering, Milestone 2)
 
+Downloaded by `scripts/download_fonts.py` from the URLs and checksums in `configs/fonts.yaml`.
+
 | Font | Script | Where from | License | Status | Notes |
 |---|---|---|---|---|---|
-| Noto Nastaliq Urdu | Nastaliq | Google Fonts | SIL OFL 1.1 | CANDIDATE | |
-| Noto Naskh Arabic | Naskh | Google Fonts | SIL OFL 1.1 | CANDIDATE | |
-| Jameel Noori Nastaleeq | Nastaliq | | | CANDIDATE | Very common in Urdu print; find out its license |
+| Noto Nastaliq Urdu (Regular, Bold) | Nastaliq | github.com/notofonts | SIL OFL 1.1 | APPROVED | In synth_v1 |
+| Gulzar | Nastaliq | github.com/google/fonts (`ofl/`) | SIL OFL 1.1 | APPROVED | In synth_v1 |
+| Noto Naskh Arabic (Regular, Bold) | Naskh | github.com/notofonts | SIL OFL 1.1 | APPROVED | In synth_v1 |
+| Noto Serif, Source Serif 4, Merriweather, Lora, PT Serif, Open Sans | Latin | github.com/google/fonts (`ofl/`) | SIL OFL 1.1 | APPROVED | In synth_v1 |
+| Jameel Noori Nastaleeq | Nastaliq | | | CANDIDATE | **Most important missing font**: most Urdu print uses it. Find out its license. |
 | Alvi Nastaleeq | Nastaliq | | | CANDIDATE | Find out its license |
 | Mehr Nastaliq | Nastaliq | | | CANDIDATE | |
-| *(English fonts: Times-like, Arial-like, newspaper serif…)* | Latin | | | CANDIDATE | Prefer OFL/Apache fonts |
 
 ## Text corpora (synthetic text)
 
+Built with `scripts/prepare_corpus.py` (see `data/corpus/README.md`).
+
 | Corpus | Language | Where from | License | Status | Notes |
 |---|---|---|---|---|---|
-| Urdu Wikipedia dump | Urdu | dumps.wikimedia.org | CC BY-SA | CANDIDATE | |
-| English Wikipedia (sample) | English | dumps.wikimedia.org | CC BY-SA | CANDIDATE | |
-| Urdu news text | Urdu | | | CANDIDATE | Needed for newspaper-style vocabulary |
+| Urdu Wikipedia (cirrussearch content dump) | Urdu | dumps.wikimedia.org/other/cirrussearch | CC BY-SA 4.0 | IN USE, owner to confirm | Text is only used as rendering input, not redistributed |
+| Simple English Wikipedia (cirrussearch content dump) | English | dumps.wikimedia.org/other/cirrussearch | CC BY-SA 4.0 | IN USE, owner to confirm | Same |
+| Urdu news text | Urdu | | | CANDIDATE | Needed for newspaper vocabulary and style |
 
 ## Labelled datasets (real images)
 

@@ -107,6 +107,7 @@ Training from scratch needs **more data** than fine-tuning would, so the synthet
 - Text from Urdu Wikipedia and news, English text, and generated mixed Urdu/English lines (about 20% of the data).
 - Augmentations: blur, noise, JPEG artefacts, rotation ±3°, perspective, paper/scan textures, ink bleed, contrast changes, and simulated print-and-scan.
 - Output: images plus labels in LMDB or as a folder with `labels.tsv`.
+- *(M2 decisions)* Output is a folder of PNGs (1,000 per sub-folder) plus `labels.tsv`, stored at the model input height of 48 px. 3M lines take about **23 GB**. Labels are in logical (reading) order. The base direction is right-to-left for `urdu` and `mixed` lines and left-to-right for `english`. Sample *i* is fully determined by the config seed, so a dataset can be re-created exactly.
 
 **Labelling real data:** humans transcribe it. Once our own model is good enough, **our model** may pre-fill transcriptions for humans to correct. Other OCR tools must not be used for this (section 0).
 

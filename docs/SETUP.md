@@ -38,10 +38,12 @@ sudo apt update
 ```bash
 sudo apt install -y git python3-venv python3-dev build-essential \
     tesseract-ocr tesseract-ocr-urd tesseract-ocr-eng \
-    libcairo2-dev libgirepository1.0-dev gir1.2-pango-1.0 pkg-config
+    libcairo2-dev libgirepository-2.0-dev gir1.2-pango-1.0 pkg-config
 ```
 
-(The Tesseract packages are only for the benchmark. The Pango/Cairo packages are needed from Milestone 2.)
+(The Tesseract packages are only for the benchmark. The Pango/Cairo packages are needed to install
+`pycairo` and `PyGObject` from `requirements.txt`, which the synthetic data generator uses.
+`libgirepository-2.0-dev` exists on **Ubuntu 24.04**. On 22.04 use `libgirepository1.0-dev` and `pip install "PyGObject<3.51"`.)
 
 ## 4. Get the code
 
@@ -86,7 +88,7 @@ pip install -e .
 python scripts/check_env.py
 ```
 
-Expected for Milestone 1: every line `OK`, except `Pango` which may say `WARN` until Milestone 2.
+Expected: every line `OK`.
 
 ```bash
 pytest

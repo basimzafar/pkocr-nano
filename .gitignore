@@ -19,3 +19,10 @@ outputs/
 data/test/*
 !data/test/README.md
 *.egg-info/
+
+# Downloaded fonts and corpora (re-create with scripts/download_fonts.py and scripts/prepare_corpus.py)
+data/fonts/*
+!data/fonts/README.md
+data/corpus/*
+!data/corpus/README.md
+preview*.png

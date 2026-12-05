@@ -10,6 +10,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 results: list[tuple[str, str, str]] = []
 
@@ -58,15 +59,24 @@ def check_torch() -> None:
 
 
 def check_pango() -> None:
-    # Needed from Milestone 2 (synthetic data). Not required for Milestone 1.
     try:
         import gi
         gi.require_version("Pango", "1.0")
         gi.require_version("PangoCairo", "1.0")
         from gi.repository import Pango  # noqa: F401
-        report("OK", "Pango (for M2 synthetic data)", Pango.version_string())
+        report("OK", "Pango (synthetic rendering)", Pango.version_string())
     except Exception:  # noqa: BLE001
-        report("WARN", "Pango (for M2 synthetic data)", "not available yet; needed from Milestone 2")
+        report("FAIL", "Pango (synthetic rendering)", "install system packages + pycairo/PyGObject, see docs/SETUP.md")
+
+
+def check_data() -> None:
+    root = Path(__file__).resolve().parents[1] / "data"
+    fonts = list((root / "fonts").glob("*.[ot]tf"))
+    report("OK" if fonts else "WARN", "Fonts in data/fonts", f"{len(fonts)} files" if fonts else "run scripts/download_fonts.py")
+    for name in ("ur.txt", "en.txt"):
+        f = root / "corpus" / name
+        report("OK" if f.exists() else "WARN", f"Corpus data/corpus/{name}",
+               f"{f.stat().st_size / 1e6:.0f} MB" if f.exists() else "see data/corpus/README.md")
 
 
 def check_tesseract() -> None:
@@ -87,6 +97,7 @@ def main() -> None:
     check_packages()
     check_torch()
     check_pango()
+    check_data()
     check_tesseract()
     width = max(len(item) for _, item, _ in results)
     for status, item, detail in results:

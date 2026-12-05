@@ -9,6 +9,10 @@ pyyaml>=6.0
 tqdm>=4.66
 tensorboard>=2.16
 
+# Synthetic rendering (Milestone 2): needs system Pango/Cairo libraries first, see docs/SETUP.md
+pycairo>=1.25
+PyGObject>=3.50
+
 # Benchmark: Tesseract is a separate system install (see docs/SETUP.md), called via subprocess
 
 # Dev

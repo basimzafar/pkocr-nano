@@ -1,0 +1,52 @@
+# Fonts used for synthetic rendering. Downloaded into data/fonts/ by scripts/download_fonts.py.
+# Every font here must have an open license (see docs/data_sources.md).
+#
+# To add a font that can't be downloaded automatically (e.g. Jameel Noori Nastaleeq, once its
+# license is checked): copy the file into data/fonts/, add an entry with url: null and its
+# sha256, then add its family to configs/synth_v1.yaml.
+
+fonts:
+  - file: NotoNastaliqUrdu-Regular.ttf
+    url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoNastaliqUrdu/hinted/ttf/NotoNastaliqUrdu-Regular.ttf
+    sha256: 4d05b6821862ca1f3c80c47c80a352b47dd349ab73814f60e377eea311e0e42c
+    license: OFL-1.1
+  - file: NotoNastaliqUrdu-Bold.ttf
+    url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoNastaliqUrdu/hinted/ttf/NotoNastaliqUrdu-Bold.ttf
+    sha256: 7c9e53eb934043adda6a5da5d993fa61d64dd1123d5227c4b63a5b36ae46ab77
+    license: OFL-1.1
+  - file: Gulzar-Regular.ttf
+    url: https://raw.githubusercontent.com/google/fonts/main/ofl/gulzar/Gulzar-Regular.ttf
+    sha256: 246337973ac64e8b70fe611405dcf32a395a8885c4497dc45dbc4975d3ac0831
+    license: OFL-1.1
+  - file: NotoNaskhArabic-Regular.ttf
+    url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoNaskhArabic/hinted/ttf/NotoNaskhArabic-Regular.ttf
+    sha256: 6f0a92031367b2f5a2078fe9d24f3433122b61a0bad57c423aad8f3c39aa2e6e
+    license: OFL-1.1
+  - file: NotoNaskhArabic-Bold.ttf
+    url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoNaskhArabic/hinted/ttf/NotoNaskhArabic-Bold.ttf
+    sha256: 04017b0ccdd1156dcde3bc386734c1b03165261762f16a025c8afc9088ae76e9
+    license: OFL-1.1
+  - file: NotoSerif[wdth,wght].ttf
+    url: https://raw.githubusercontent.com/google/fonts/main/ofl/notoserif/NotoSerif%5Bwdth,wght%5D.ttf
+    sha256: 4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713
+    license: OFL-1.1
+  - file: SourceSerif4[opsz,wght].ttf
+    url: https://raw.githubusercontent.com/google/fonts/main/ofl/sourceserif4/SourceSerif4%5Bopsz,wght%5D.ttf
+    sha256: 97b2d4da6e3cb494b5a1e66ae176914d852ccabef49e0c02c0df25f3e39aca0b
+    license: OFL-1.1
+  - file: Merriweather[opsz,wdth,wght].ttf
+    url: https://raw.githubusercontent.com/google/fonts/main/ofl/merriweather/Merriweather%5Bopsz,wdth,wght%5D.ttf
+    sha256: d0ed0e359e396af7ad05e73dffd11a3a4c326ea0d0283c56bd9361cb2cc86a96
+    license: OFL-1.1
+  - file: Lora[wght].ttf
+    url: https://raw.githubusercontent.com/google/fonts/main/ofl/lora/Lora%5Bwght%5D.ttf
+    sha256: 822a6621ccbe8d97d20ac88c1c41f5615c9c2c202eaa75f272cd452aac6475a7
+    license: OFL-1.1
+  - file: PT_Serif-Web-Regular.ttf
+    url: https://raw.githubusercontent.com/google/fonts/main/ofl/ptserif/PT_Serif-Web-Regular.ttf
+    sha256: a4951fade06ff8f09b7673aa81ffb65a8cd409e24d3289a6dc670bc4dda2557a
+    license: OFL-1.1
+  - file: OpenSans[wdth,wght].ttf
+    url: https://raw.githubusercontent.com/google/fonts/main/ofl/opensans/OpenSans%5Bwdth,wght%5D.ttf
+    sha256: 36643644f318a812aab2d2ed3bb98f8cf0872527f835fe9398d95fe6b9adb878
+    license: OFL-1.1
