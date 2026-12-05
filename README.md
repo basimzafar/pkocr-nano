@@ -11,7 +11,8 @@ built for **books and newspapers**. **Every model is trained from scratch** on a
 |---|---|
 | M1: Setup and baseline | 🟡 Code done; real test set and benchmark numbers pending |
 | M2: Synthetic data generator | 🟡 Code done and tested; full 3M-line dataset to be generated on the PC |
-| M3–M6 | Not started |
+| M3: CRNN recogniser from scratch | 🟡 Code done and tested on CPU; first real training run to be done on the RTX 3060 |
+| M4–M6 | Not started |
 
 ## Quick start
 
@@ -36,10 +37,14 @@ docs/results.md         all reported CER/WER numbers
 data/test/README.md     real test-set format + transcription rules (images are not in git)
 src/pkocr/              our code: metrics, text normalisation, charset
 src/pkocr/synth/        synthetic data: text sampling, Pango rendering, augmentation
+src/pkocr/models/       CRNN model (our own implementation, random init)
+src/pkocr/training.py   training loop; data.py batching; codec.py + bidi_order.py label order
+src/pkocr/recognizer.py load a checkpoint and read line images
 scripts/                check_env, benchmark_tesseract, download_fonts, prepare_corpus,
                         generate_synthetic, preview_synthetic, make_charset
 tests/                  pytest tests
-configs/                charset.txt, fonts.yaml, synth_v1.yaml (later: training configs)
+configs/                charset.txt, fonts.yaml, synth_v1.yaml, crnn_v1.yaml
+runs/                   training runs: checkpoints, TensorBoard logs, provenance (not in git)
 data/fonts, data/corpus downloaded fonts and text (not in git; see their READMEs)
 ```
 
@@ -94,3 +99,59 @@ Each sample is fully determined by the seed in `configs/synth_v1.yaml`, so the d
 - [ ] On the PC: build full corpora from the complete dumps, preview 40+ samples, then generate 3M lines
 - [ ] Add Jameel Noori Nastaleeq (and other Nastaliq fonts) once licenses are checked, in `synth_v2`
 - [ ] Add Urdu news text to the corpus
+
+## Training the recogniser (Milestone 3)
+
+Needs the synthetic dataset from Milestone 2 in `data/synthetic/v1/`. Start a run:
+
+```bash
+python scripts/train.py --config configs/crnn_v1.yaml --run-dir runs/crnn_v1_001
+```
+
+If it stops (power cut, Ctrl+C), continue exactly where it left off:
+
+```bash
+python scripts/train.py --run-dir runs/crnn_v1_001 --resume
+```
+
+Watch the loss and the validation error rate (CER) per script in TensorBoard at http://localhost:6006:
+
+```bash
+tensorboard --logdir runs
+```
+
+When it finishes, test it on the real test set and compare with the Tesseract benchmark:
+
+```bash
+python scripts/evaluate.py --checkpoint runs/crnn_v1_001/best.pt --labels data/test/labels.tsv
+```
+
+Then paste `runs/crnn_v1_001/provenance_entry.md` into `docs/provenance.md` and the table into `docs/results.md`.
+
+**8 GB card or "CUDA out of memory":** lower `batch_size` to 32 and `max_pixels` to 2000000 in a copy of the config.
+**Training speed:** the log prints `lines/s`. If the GPU is under-used, image loading is the bottleneck. Raise `num_workers` (up to the number of CPU cores) and keep the data on the Linux disk, not under `/mnt/c`.
+
+**How labels work.** The model reads the image left to right, so it is trained on the **visual** order of the
+characters (the `visual` column, taken from Pango when the image was drawn). Its output is converted back to normal
+reading order by `pkocr.bidi_order.to_logical`, which checks its answer. A few mixed lines are genuinely ambiguous,
+because two reading orders draw the same image (e.g. a number next to an English word inside an Urdu line).
+This is a limit of right-to-left/left-to-right text itself, not a bug.
+`evaluate.py` therefore reports the strict CER (**All**) and an *order-adjusted* CER that doesn't count those
+unrecoverable orderings. **Report the strict number in `docs/results.md`.** The adjusted one only shows how much
+of the error is due to ambiguity rather than misread characters.
+
+**Provenance.** A run starts from random weights with the seed in its config, and writes `provenance.json`
+(git commit, data checksums, GPU, "pretrained weights: none"). `--resume` only accepts our own run folders,
+and there is no option to load any other weights.
+
+## Milestone 3 checklist
+
+- [x] Label order: Pango visual order stored in synthetic labels; verified visual-to-reading-order conversion
+- [x] CRNN (CNN + BiLSTM + CTC), our own implementation, about 8.5M parameters, random initialisation
+- [x] Width-bucketed, resumable batching with a short-lines-first curriculum
+- [x] Training loop: mixed precision, warmup and cosine learning rate, gradient clipping, best/last checkpoints, TensorBoard
+- [x] `scripts/evaluate.py` (same table layout as the Tesseract benchmark), `pkocr.recognizer.Recognizer`
+- [x] Provenance record per run and a draft entry for `docs/provenance.md`
+- [x] Tests; overfit check on CPU
+- [ ] First full run on the RTX 3060 (`runs/crnn_v1_001`)
+- [ ] Evaluate on the real test set: **beat Tesseract on Urdu CER** (the M3 goal)

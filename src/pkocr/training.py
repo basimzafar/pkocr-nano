@@ -1,0 +1,264 @@
+"""CRNN training loop: mixed precision, CTC, resumable checkpoints, provenance record.
+
+Provenance (PRD section 0): a run either starts from random initialisation with a logged
+seed, or resumes from its OWN last checkpoint. There is no option to load other weights.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import platform
+import random
+import subprocess
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+import yaml
+
+from .codec import Codec, visual_to_text
+from .data import LineDataset, StepBatchSampler, collate, read_labels
+from .metrics import ErrorCounts
+from .models.crnn import CRNN
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def git_commit() -> str:
+    try:
+        c = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+                               capture_output=True, text=True).stdout.strip()
+        return c + ("-dirty" if dirty else "")
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def build_model(cfg: dict, codec: Codec) -> CRNN:
+    m = cfg["model"]
+    return CRNN(codec.num_classes, tuple(m["channels"]), m["lstm_hidden"], m["lstm_layers"], m["dropout"])
+
+
+def lr_at(step: int, cfg: dict) -> float:
+    t = cfg["train"]
+    if step < t["warmup_steps"]:
+        return t["lr"] * (step + 1) / t["warmup_steps"]
+    progress = min(1.0, (step - t["warmup_steps"]) / max(1, t["total_steps"] - t["warmup_steps"]))
+    return t["min_lr"] + 0.5 * (t["lr"] - t["min_lr"]) * (1 + math.cos(math.pi * progress))
+
+
+def ctc_loss(logits: torch.Tensor, widths: torch.Tensor, targets: torch.Tensor, target_lengths: torch.Tensor) -> torch.Tensor:
+    log_probs = F.log_softmax(logits.float(), dim=-1)
+    input_lengths = CRNN.output_lengths(widths).clamp(max=logits.shape[0])
+    return F.ctc_loss(log_probs, targets, input_lengths, target_lengths, blank=0, reduction="mean", zero_infinity=True)
+
+
+@torch.no_grad()
+def evaluate(model: CRNN, dataset: LineDataset, codec: Codec, device: torch.device, batch_size: int = 64,
+             amp: bool = True, num_workers: int = 2, limit: int | None = None) -> dict:
+    """Greedy-decode a dataset. Returns per-subset CER/WER (reading order) and per-line predictions."""
+    model.eval()
+    n = len(dataset) if limit is None else min(limit, len(dataset))
+    order = np.argsort([ln.image.name for ln in dataset.lines[:n]])  # deterministic
+    loader = torch.utils.data.DataLoader(torch.utils.data.Subset(dataset, order.tolist()), batch_size=batch_size,
+                                         collate_fn=collate, num_workers=num_workers)
+    # "all": strict, against the true reading order.
+    # "all_order_adjusted": against the best reading order recoverable from a perfect reading of the
+    #   image. A few mixed lines are ambiguous (e.g. "15 iPhone" and "iPhone 15" inside an Urdu line draw
+    #   the same image); this shows how much of "all" is due to that rather than to misread characters.
+    # "visual_order": what the model is trained on (left-to-right image order).
+    groups: dict[str, ErrorCounts] = {"all": ErrorCounts(), "all_order_adjusted": ErrorCounts(),
+                                      "visual_order": ErrorCounts()}
+    records = []
+    for x, widths, _, _, idx in loader:
+        with torch.autocast(device.type, dtype=torch.float16, enabled=amp and device.type == "cuda"):
+            logits = model(x.to(device, non_blocking=True))
+        best = logits.argmax(-1).cpu().numpy()  # (T, N)
+        lengths = CRNN.output_lengths(widths).clamp(max=best.shape[0]).numpy()
+        for k, i in enumerate(idx.tolist()):
+            ln = dataset.lines[i]
+            visual = codec.decode_greedy(best[: lengths[k], k])
+            text = visual_to_text(visual)
+            groups["all"].add(ln.text, text)
+            groups["all_order_adjusted"].add(visual_to_text(ln.visual), text)
+            groups["visual_order"].add(ln.visual, visual)
+            for key in (f"script={ln.script}", f"source={ln.meta['source']}" if "source" in ln.meta else None):
+                if key:
+                    groups.setdefault(key, ErrorCounts()).add(ln.text, text)
+            records.append({"image": str(ln.image), "script": ln.script, "reference": ln.text, "prediction": text})
+    model.train()
+    return {"summary": {k: {"lines": c.lines, "cer": c.cer, "wer": c.wer} for k, c in groups.items()}, "lines": records}
+
+
+class Trainer:
+    def __init__(self, cfg: dict, run_dir: Path, resume: bool):
+        self.cfg = cfg
+        self.run_dir = Path(run_dir)
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        t = cfg["train"]
+        self.amp = t["amp"] and self.device.type == "cuda"
+
+        self.codec = Codec.from_file(ROOT / cfg["data"]["charset"])
+        labels = ROOT / cfg["data"]["train_labels"]
+        lines = read_labels(labels)
+        n_val = cfg["data"]["val_count"]
+        if len(lines) <= n_val:
+            raise SystemExit(f"{labels}: {len(lines)} lines, need more than val_count={n_val}")
+        # The last val_count lines are held out for validation. Synthetic samples are
+        # independent draws, so this split is unbiased.
+        self.train_set = LineDataset(lines[:-n_val], self.codec)
+        self.val_set = LineDataset(lines[-n_val:], self.codec)
+
+        self.model = build_model(cfg, self.codec).to(self.device)
+        self.opt = torch.optim.AdamW(self.model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp)
+        self.step = 0
+        self.best_cer = float("inf")
+
+        if resume:
+            self._load(self.run_dir / "last.pt")
+        else:
+            if (self.run_dir / "last.pt").exists():
+                raise SystemExit(f"{self.run_dir} already has a checkpoint; use --resume or a new --run-dir")
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            self._write_provenance(labels)
+
+        print(f"device={self.device} amp={self.amp} params={sum(p.numel() for p in self.model.parameters()):,} "
+              f"train={len(self.train_set):,} val={len(self.val_set):,} step={self.step}")
+
+    # --- provenance -------------------------------------------------------------------
+    def _write_provenance(self, labels: Path) -> None:
+        meta_file = labels.parent / "meta.json"
+        record = {
+            "run_dir": str(self.run_dir),
+            "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "git_commit": git_commit(),
+            "initialisation": "random",
+            "seed": self.cfg["seed"],
+            "pretrained_weights_loaded": None,
+            "model": "CRNN (src/pkocr/models/crnn.py)",
+            "parameters": sum(p.numel() for p in self.model.parameters()),
+            "config": self.cfg,
+            "train_labels": str(labels),
+            "train_labels_sha256": _sha256(labels),
+            "dataset_meta": json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else None,
+            "charset_sha256": _sha256(ROOT / self.cfg["data"]["charset"]),
+            "torch": torch.__version__,
+            "python": platform.python_version(),
+            "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
+        }
+        if record["dataset_meta"]:
+            record["dataset_meta"].pop("config", None)  # keep the record short; the sha identifies it
+        (self.run_dir / "provenance.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        (self.run_dir / "config.yaml").write_text(yaml.safe_dump(self.cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    # --- checkpoints ------------------------------------------------------------------
+    def _save(self, name: str) -> None:
+        state = {
+            "model": self.model.state_dict(), "opt": self.opt.state_dict(), "scaler": self.scaler.state_dict(),
+            "step": self.step, "best_cer": self.best_cer, "config": self.cfg, "charset": self.codec.chars,
+            "run_dir": str(self.run_dir), "rng": {"torch": torch.get_rng_state(), "numpy": np.random.get_state(),
+                                                  "python": random.getstate()},
+        }
+        tmp = self.run_dir / f"{name}.tmp"
+        torch.save(state, tmp)
+        tmp.replace(self.run_dir / name)
+
+    def _load(self, path: Path) -> None:
+        if not (self.run_dir / "provenance.json").exists():
+            raise SystemExit(f"{self.run_dir} has no provenance.json: only runs started by this trainer can be resumed")
+        state = torch.load(path, map_location=self.device, weights_only=False)
+        if state["charset"] != self.codec.chars:
+            raise SystemExit("charset changed since this run started; start a new run")
+        self.model.load_state_dict(state["model"])
+        self.opt.load_state_dict(state["opt"])
+        self.scaler.load_state_dict(state["scaler"])
+        self.step, self.best_cer = state["step"], state["best_cer"]
+        torch.set_rng_state(state["rng"]["torch"])
+        np.random.set_state(state["rng"]["numpy"])
+        random.setstate(state["rng"]["python"])
+
+    # --- loop -------------------------------------------------------------------------
+    def fit(self) -> None:
+        t = self.cfg["train"]
+        torch.manual_seed(self.cfg["seed"] + self.step)
+        widths = self.train_set.widths()
+        lengths = np.array([len(ln.visual) for ln in self.train_set.lines])
+        sampler = StepBatchSampler(widths, lengths, t["batch_size"], t["max_pixels"], self.cfg["seed"],
+                                   start_step=self.step, curriculum=t.get("curriculum"))
+        loader = torch.utils.data.DataLoader(self.train_set, batch_sampler=sampler, collate_fn=collate,
+                                             num_workers=t["num_workers"], pin_memory=self.device.type == "cuda",
+                                             persistent_workers=t["num_workers"] > 0)
+        try:
+            from torch.utils.tensorboard import SummaryWriter
+            tb = SummaryWriter(self.run_dir / "tb")
+        except ImportError:
+            tb = None
+
+        self.model.train()
+        t0, seen, run_loss = time.time(), 0, 0.0
+        for x, widths_b, targets, target_lengths, _ in loader:
+            if self.step >= t["total_steps"]:
+                break
+            lr = lr_at(self.step, self.cfg)
+            for g in self.opt.param_groups:
+                g["lr"] = lr
+            x = x.to(self.device, non_blocking=True)
+            with torch.autocast(self.device.type, dtype=torch.float16, enabled=self.amp):
+                logits = self.model(x)
+            loss = ctc_loss(logits, widths_b, targets, target_lengths)
+            self.opt.zero_grad(set_to_none=True)
+            self.scaler.scale(loss).backward()
+            self.scaler.unscale_(self.opt)
+            torch.nn.utils.clip_grad_norm_(self.model.parameters(), t["grad_clip"])
+            self.scaler.step(self.opt)
+            self.scaler.update()
+            self.step += 1
+            seen += x.shape[0]
+            run_loss += loss.item()
+
+            if self.step % t["log_every"] == 0:
+                dt = time.time() - t0
+                avg = run_loss / t["log_every"]
+                print(f"step {self.step:>7}  loss {avg:.4f}  lr {lr:.2e}  {seen / dt:,.0f} lines/s", flush=True)
+                if tb:
+                    tb.add_scalar("train/loss", avg, self.step)
+                    tb.add_scalar("train/lr", lr, self.step)
+                    tb.add_scalar("train/lines_per_s", seen / dt, self.step)
+                t0, seen, run_loss = time.time(), 0, 0.0
+
+            if self.step % t["eval_every"] == 0 or self.step == t["total_steps"]:
+                res = evaluate(self.model, self.val_set, self.codec, self.device, amp=self.amp,
+                               limit=t.get("eval_limit"), num_workers=min(2, t["num_workers"]))
+                s = res["summary"]
+                msg = "  ".join(f"{k} {v['cer']:.2%}" for k, v in s.items() if k.startswith("script=") or k == "all")
+                print(f"step {self.step:>7}  VAL CER  {msg}", flush=True)
+                if tb:
+                    for k, v in s.items():
+                        tb.add_scalar(f"val_cer/{k}", v["cer"], self.step)
+                        tb.add_scalar(f"val_wer/{k}", v["wer"], self.step)
+                    tb.add_text("val/examples", "\n\n".join(
+                        f"REF: {r['reference']}  \nOUT: {r['prediction']}" for r in res["lines"][:8]), self.step)
+                if s["all"]["cer"] < self.best_cer:
+                    self.best_cer = s["all"]["cer"]
+                    self._save("best.pt")
+                self._save("last.pt")
+            elif self.step % t["save_every"] == 0:
+                self._save("last.pt")
+
+        self._save("last.pt")
+        if tb:
+            tb.close()
+        print(f"finished at step {self.step}; best validation CER {self.best_cer:.2%}")

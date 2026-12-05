@@ -38,7 +38,7 @@ def main() -> None:
     random.Random(args.seed).shuffle(rows)
 
     blocks = []
-    for image, script, font, text in rows[: args.n]:
+    for image, script, font, text, *_ in rows[: args.n]:
         img = cv2.imread(str(args.data / image), cv2.IMREAD_GRAYSCALE)
         try:
             label = clean(render_line(text, Style("Noto Naskh Arabic, Noto Serif", 26, 400, script != "english")))

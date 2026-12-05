@@ -103,6 +103,33 @@ def render_line(text: str, style: Style, pad: int = 4) -> np.ndarray:
     return buf[y0:y1, x0:x1].astype(np.float32) / 255.0
 
 
+def visual_order(text: str, style: Style) -> str:
+    """The characters of `text` in the left-to-right order Pango actually draws them.
+
+    This is the exact CTC training target for the rendered image. Right-to-left runs
+    are reversed and their mirrored characters swapped (an opening bracket in Urdu is
+    drawn with the glyph of a closing one).
+    """
+    Pango, PangoCairo, cairo = _require()
+    from bidi.algorithm import MIRRORED
+
+    layout = _layout(cairo.Context(cairo.ImageSurface(cairo.FORMAT_A8, 1, 1)), text, style)
+    raw = text.encode("utf-8")
+    out = []
+    it = layout.get_iter()
+    while True:
+        run = it.get_run_readonly()
+        if run is not None:
+            item = run.item
+            seg = raw[item.offset: item.offset + item.length].decode("utf-8")
+            if item.analysis.level % 2:
+                seg = "".join(MIRRORED.get(c, c) for c in seg[::-1])
+            out.append(seg)
+        if not it.next_run():
+            break
+    return "".join(out)
+
+
 def _layout(ctx, text: str, style: Style):
     Pango, PangoCairo, cairo = _require()
     opts = cairo.FontOptions()

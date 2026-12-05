@@ -5,7 +5,8 @@
 Output:
     <out>/images/0000/00000000.png ...   1,000 images per folder
     <out>/labels/0000.tsv ...            one labels file per folder (written last, atomically)
-    <out>/labels.tsv                     all labels: image, script, font, text   (when complete)
+    <out>/labels.tsv                     all labels: image, script, font, text, visual (when complete)
+                                         text = reading order; visual = left-to-right order in the image
     <out>/meta.json                      config, seed, git commit, font & corpus hashes (provenance)
 
 Interrupted? Run the same command again: finished folders are skipped. Sample i is
@@ -33,7 +34,7 @@ from pkocr.synth.generate import check_fonts, make_sample  # noqa: E402
 from pkocr.synth.render import setup_fonts  # noqa: E402
 from pkocr.synth.text import Corpus, TextSampler  # noqa: E402
 
-HEADER = "image\tscript\tfont\ttext\n"
+HEADER = "image\tscript\tfont\ttext\tvisual\n"
 _state: dict = {}
 
 
@@ -69,7 +70,7 @@ def write_shard(args: tuple[int, int, Path]) -> int:
         s = make_sample(index, cfg, sampler)
         rel = f"images/{shard:04d}/{index:08d}.png"
         cv2.imwrite(str(out / rel), s.image)
-        rows.append(f"{rel}\t{s.script}\t{s.font}\t{s.text}\n")
+        rows.append(f"{rel}\t{s.script}\t{s.font}\t{s.text}\t{s.visual}\n")
     tmp = out / "labels" / f"{shard:04d}.tsv.tmp"
     tmp.write_text("".join(rows), encoding="utf-8")
     os.replace(tmp, out / "labels" / f"{shard:04d}.tsv")

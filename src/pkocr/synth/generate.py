@@ -8,8 +8,17 @@ import cv2
 import numpy as np
 
 from .augment import augment, clean
-from .render import RenderError, Style, available_families, render_line
+from .render import RenderError, Style, available_families, render_line, visual_order
 from .text import TextSampler
+
+from bidi.algorithm import MIRRORED as _MIRRORED
+
+
+def _same_chars(a: str, b: str) -> bool:
+    """True if a and b hold the same characters, treating a mirrored pair such as ( ) as one."""
+    def canon(s):
+        return sorted(min(c, _MIRRORED.get(c, c)) for c in s)
+    return canon(a) == canon(b)
 
 
 @dataclass(frozen=True)
@@ -18,6 +27,7 @@ class Sample:
     script: str         # urdu / english / mixed
     font: str           # family name + weight, for error analysis
     text: str           # label, logical (reading) order, normalised
+    visual: str         # same characters in left-to-right image order (CTC target), from Pango
 
 
 def _pick(options: list[dict], rng: np.random.Generator) -> dict:
@@ -51,8 +61,9 @@ def make_sample(index: int, cfg: dict, sampler: TextSampler) -> Sample:
             families, font, rtl = f"{latin['family']}, {urdu['family']}", f"{urdu['family']} + {latin['family']}", True
             weight = int(rng.choice(urdu["weights"]))
         size = float(rng.uniform(*cfg["fonts"]["size_px"]))
+        style = Style(families, size, weight, rtl)
         try:
-            ink = render_line(text, Style(families, size, weight, rtl))
+            ink = render_line(text, style)
         except RenderError:
             continue
 
@@ -67,5 +78,8 @@ def make_sample(index: int, cfg: dict, sampler: TextSampler) -> Sample:
             continue
         interp = cv2.INTER_AREA if h > out["height"] else cv2.INTER_CUBIC
         img = cv2.resize(img, (new_w, out["height"]), interpolation=interp)
-        return Sample(img, script, f"{font} {weight}", text)
+        visual = visual_order(text, style)
+        if not _same_chars(visual, text):
+            continue  # should never happen; never emit a label that doesn't match the text
+        return Sample(img, script, f"{font} {weight}", text, visual)
     raise RuntimeError(f"sample {index}: could not render a line in 20 tries")
