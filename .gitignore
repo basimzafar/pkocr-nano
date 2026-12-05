@@ -14,3 +14,8 @@ outputs/
 *.pth
 *.onnx
 *.lmdb
+
+# Real test pages are scanned books/newspapers (copyrighted): keep out of git
+data/test/*
+!data/test/README.md
+*.egg-info/

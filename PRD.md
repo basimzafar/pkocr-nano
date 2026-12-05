@@ -49,8 +49,8 @@ Existing OCR tools do a poor job on Urdu, especially the **Nastaliq** script use
 
 ## 3. Users and use cases
 
-- Digitising Urdu books, newspapers and documents into searchable text.
-- Extracting text from scanned or photographed pages that mix Urdu and English, such as official letters and bills.
+- **Primary (v1):** digitising printed Urdu **books and newspapers** into searchable text, including pages that mix Urdu and English.
+- Later: office documents such as letters and bills.
 
 ## 4. Success metrics
 
@@ -156,10 +156,13 @@ Training from scratch needs **more data** than fine-tuning would, so the synthet
 | GPU memory limits / long runs | AMP, smaller batches, gradient accumulation, resumable checkpoints |
 
 ## 11. Open questions
-1. Is the target mainly books, newspapers or office documents? This decides which real data to collect first.
-2. Does the deployed model need to run on CPU only?
-3. Should handwriting move into v1?
-4. Is `docs/results.md` enough for experiment tracking, or should we use W&B?
+1. Does the deployed model need to run on CPU only?
+2. Should handwriting move into v1?
+3. Is `docs/results.md` enough for experiment tracking, or should we use W&B?
+
+### Decided
+- **Target documents: printed books and newspapers** (2026-12-05). The test set, synthetic fonts, page layouts and augmentations focus on these. Office documents are out of scope for v1.
+- **Public human-labelled datasets are allowed** as training data (2026-12-05, see section 0).
 
 ---
 *Basim: please comment on this PRD (via issues or PR) before starting M1, especially sections 0 and 5.2 and the open questions.*

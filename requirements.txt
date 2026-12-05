@@ -1,0 +1,15 @@
+# PyTorch is installed separately so you get the CUDA build -- see docs/SETUP.md.
+# torch / torchvision
+
+numpy>=1.26
+pillow>=10.0
+opencv-python-headless>=4.9
+python-bidi>=0.6
+pyyaml>=6.0
+tqdm>=4.66
+tensorboard>=2.16
+
+# Benchmark: Tesseract is a separate system install (see docs/SETUP.md), called via subprocess
+
+# Dev
+pytest>=8.0
