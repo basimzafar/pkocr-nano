@@ -18,6 +18,7 @@ PKoCR Nano is **our own model, trained from scratch**. This is a core requiremen
 - Open-source **libraries and tools**: PyTorch, OpenCV, Pango/HarfBuzz, `python-bidi`, metric libraries.
 - **Published architectures** (CRNN, DBNet, PARSeq-style transformer), **reimplemented in our own code** and initialised with random weights.
 - **Fonts, text corpora and datasets** used as training data, within their licenses.
+- **Public human-labelled datasets** (e.g. UPTI, UPTI 2.0, CLE) as training data. *(Decided 2026-12-05.)* These contain images and human transcriptions only. Any model weights shipped with them are still not allowed.
 - Existing OCR tools (e.g. Tesseract) **only as an external benchmark** to compare against. They are never part of our pipeline.
 
 **Not allowed**
@@ -159,7 +160,6 @@ Training from scratch needs **more data** than fine-tuning would, so the synthet
 2. Does the deployed model need to run on CPU only?
 3. Should handwriting move into v1?
 4. Is `docs/results.md` enough for experiment tracking, or should we use W&B?
-5. Are public human-labelled datasets (UPTI, CLE) acceptable for the "from scratch" claim, or should v1 use only our own synthetic and hand-labelled data?
 
 ---
 *Basim: please comment on this PRD (via issues or PR) before starting M1, especially sections 0 and 5.2 and the open questions.*
