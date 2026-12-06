@@ -109,6 +109,22 @@ def test_render_urdu_and_unknown_glyph(fonts):
 
 
 @needs_pango
+def test_skip_chars_avoids_font(fonts, tmp_path):
+    from pkocr.synth.generate import make_sample
+    yeh_barree_hamza = chr(0x06D3)
+    (tmp_path / "ur.txt").write_text(URDU_SENTENCES[0] + " " + yeh_barree_hamza + "\n", encoding="utf-8")
+    (tmp_path / "en.txt").write_text("\n".join(ENGLISH_SENTENCES) + "\n", encoding="utf-8")
+    cfg = yaml.safe_load(yaml.safe_dump(CFG))
+    cfg["text"]["script_mix"] = {"urdu": 1.0}
+    cfg["text"]["min_words"] = cfg["text"]["max_words"] = 5  # always includes the last word
+    cfg["fonts"]["urdu"] = [{"family": "Gulzar", "weights": [400], "p": 0.5, "skip_chars": yeh_barree_hamza},
+                            {"family": "Noto Nastaliq Urdu", "weights": [400], "p": 0.5}]
+    s = TextSampler(cfg["text"], Corpus(tmp_path / "ur.txt"), Corpus(tmp_path / "en.txt"), set(load_charset()))
+    fonts_used = {make_sample(i, cfg, s).font for i in range(30)}
+    assert fonts_used and not any(f.startswith("Gulzar") for f in fonts_used)
+
+
+@needs_pango
 def test_make_sample_deterministic(fonts, sampler):
     from pkocr.synth.generate import check_fonts, make_sample
     check_fonts(CFG)

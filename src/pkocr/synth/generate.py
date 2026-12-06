@@ -60,6 +60,12 @@ def make_sample(index: int, cfg: dict, sampler: TextSampler) -> Sample:
         else:  # mixed: Latin font first so English words use it; Urdu letters fall through to the Urdu font
             families, font, rtl = f"{latin['family']}, {urdu['family']}", f"{urdu['family']} + {latin['family']}", True
             weight = int(rng.choice(urdu["weights"]))
+        # A font may draw some characters badly (blank, or borrowed from another font); its config
+        # entry lists them in skip_chars, and such lines are drawn with a different font instead.
+        used = [latin] if script == "english" else [latin, urdu]
+        skip = "".join(o.get("skip_chars", "") for o in used)
+        if any(c in skip for c in text):
+            continue
         size = float(rng.uniform(*cfg["fonts"]["size_px"]))
         style = Style(families, size, weight, rtl)
         try:

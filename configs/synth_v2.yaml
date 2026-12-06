@@ -25,10 +25,14 @@ text:
   english_upper_p: 0.05   # ALL-CAPS headline style
 
 fonts:
-  urdu:                   # p = share of Urdu/mixed lines in this font
-    - {family: Jameel Noori Nastaleeq, weights: [400], p: 0.45}
+  # p = share of Urdu/mixed lines in this font.
+  # skip_chars: characters the font draws badly; lines containing them use another font.
+  #   Jameel Noori has no glyph for U+06D3 or U+0658 (Pango would borrow them from another font);
+  #   Gulzar maps U+06D3 to a blank glyph (checked by rendering every charset character, 2026-12-06).
+  urdu:
+    - {family: Jameel Noori Nastaleeq, weights: [400], p: 0.45, skip_chars: "ۓ٘"}
     - {family: Noto Nastaliq Urdu, weights: [400, 700], p: 0.20}
-    - {family: Gulzar, weights: [400], p: 0.10}
+    - {family: Gulzar, weights: [400], p: 0.10, skip_chars: "ۓ"}
     - {family: Noto Naskh Arabic, weights: [400, 700], p: 0.25}
   latin:
     - {family: Noto Serif, weights: [400, 700], p: 0.25}
