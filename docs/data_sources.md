@@ -18,7 +18,7 @@ Downloaded by `scripts/download_fonts.py` from the URLs and checksums in `config
 | Gulzar | Nastaliq | github.com/google/fonts (`ofl/`) | SIL OFL 1.1 | APPROVED | In synth_v1 |
 | Noto Naskh Arabic (Regular, Bold) | Naskh | github.com/notofonts | SIL OFL 1.1 | APPROVED | In synth_v1 |
 | Noto Serif, Source Serif 4, Merriweather, Lora, PT Serif, Open Sans | Latin | github.com/google/fonts (`ofl/`) | SIL OFL 1.1 | APPROVED | In synth_v1 |
-| Jameel Noori Nastaleeq | Nastaliq | | | CANDIDATE | **Most important missing font**: most Urdu print uses it. Find out its license. |
+| Jameel Noori Nastaleeq | Nastaliq | Many download sites, no official source | **UNCLEAR** | CANDIDATE | **Most important missing font**: most Urdu print uses it. Checked 2026-12-06: download sites disagree ("personal use" vs "redistribution allowed"), none cites a license document, and the rights holder is unclear (designer Ahmed Mirza Jamil; Monotype collaborated on the original 1981 typeface). **Don't use until the owner gets written terms from the rights holder.** Meanwhile, UPTI 1.0 (below) provides Noori-style Nastaliq images under CC BY 4.0. |
 | Alvi Nastaleeq | Nastaliq | | | CANDIDATE | Find out its license |
 | Mehr Nastaliq | Nastaliq | | | CANDIDATE | |
 
@@ -31,13 +31,18 @@ Built with `scripts/prepare_corpus.py` (see `data/corpus/README.md`).
 | Urdu Wikipedia (cirrussearch content dump) | Urdu | dumps.wikimedia.org/other/cirrussearch | CC BY-SA 4.0 | IN USE, owner to confirm | Text is only used as rendering input, not redistributed |
 | Simple English Wikipedia (cirrussearch content dump) | English | dumps.wikimedia.org/other/cirrussearch | CC BY-SA 4.0 | IN USE, owner to confirm | Same |
 | Urdu news text | Urdu | | | CANDIDATE | Needed for newspaper vocabulary and style |
+| Urdu News Dataset 1M | Urdu | data.mendeley.com/datasets/834vsxnb99 (v4, DOI 10.17632/834vsxnb99.4) | Labelled **CC BY 4.0**, but its description also says "non-commercial research purpose only by crediting the news source" | **UNCLEAR**, owner to decide | 1M+ news stories in 4 categories. Best news-text candidate. Resolve the conflicting terms (e.g. ask the authors) before use. |
+| UPTI 2.0 ground truth | Urdu | zenodo.org/records/21682056 | CC BY 4.0 | CANDIDATE, looks OK | Text only: 120,000 Urdu lines (no images in the deposit). Usable as extra corpus text. Credit: Naeem, Zia, Awan, Shafait, Ul-Hasan, ICDAR 2017. |
+| makhzan | Urdu | github.com/zeerakahmed/makhzan | README contradicts itself ("free for commercial use" vs "standard copyright, no redistribution") | **UNCLEAR** | 6.26M words. Avoid unless the author confirms. |
+| COUNTER | Urdu | ucrel.lancs.ac.uk | CC BY-NC-SA 4.0 | REJECTED for now | Non-commercial only; small (1,200 documents). |
 
 ## Labelled datasets (real images)
 
 | Dataset | Content | Where from | License | Status | Notes |
 |---|---|---|---|---|---|
-| UPTI | Printed Urdu text lines (Nastaliq) | | | CANDIDATE | Check if research-only |
-| UPTI 2.0 | Printed Urdu text lines | | | CANDIDATE | Check if research-only |
+| UPTI 1.0 | **Synthetic** (rendered, not scanned) Nastaliq lines, 10,063 lines, clean + degraded versions | zenodo.org/records/21679973 (`UPTI-1.zip`, 1.1 GB, md5 `72f9fef59f3117ab08ed0aa6694c5dec`) | CC BY 4.0 | APPROVED (owner to confirm) | Credit: Sabbour & Shafait, SPIE 2013. Labels come from the rendered text, not from an OCR model, so PRD section 0 allows it. Useful because it is Noori-style Nastaliq, which our own fonts lack. **Not real data**: never use it as a test set. |
+| UPTI 2.0 | Synthetic lines in Alvi, Jameel Noori, Nafees and Pak Nastaleeq | zenodo.org/records/21682056 | CC BY 4.0 | Images NOT available | The Zenodo deposit has only the 120,000 text lines (see corpora above). The images would have to be requested from the authors. |
+| UTRSet-Real | Real scanned printed Urdu lines, 11,000+ | github.com/abdur75648/UTRNet-High-Resolution-Urdu-Text-Recognition | CC BY-NC-SA 4.0 (non-commercial, academic only) | UNCLEAR | Real scans, which we need most. Only usable if PKoCR stays non-commercial, or with the authors' permission. Ignore the model weights in that repo (PRD section 0). |
 | CLE datasets | Printed Urdu (books) | Center for Language Engineering, Lahore | | CANDIDATE | May require a request |
 
 ## Our own data

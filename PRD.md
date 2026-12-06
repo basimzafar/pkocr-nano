@@ -98,14 +98,15 @@ Training from scratch needs **more data** than fine-tuning would, so the synthet
 |---|---|---|
 | Synthetic text lines rendered from fonts | Recogniser training | **3–5M lines** |
 | Synthetic full pages (lines placed on page backgrounds, with boxes) | Detector training | ~50k pages |
-| UPTI / UPTI 2.0, CLE datasets | Real printed Urdu (human-made labels) | As licensing allows |
+| UPTI 1.0 (CC BY 4.0) | **Synthetic** Nastaliq lines made by other researchers (Noori-style font we can't license ourselves) | 10,063 lines |
+| CLE datasets, UTRSet-Real | Real printed Urdu (human-made labels) | As licensing allows (see `docs/data_sources.md`) |
 | Our own scanned pages, transcribed by hand | Fine-tuning and **test set** | ≥ 5,000 lines (test set ≥ 500 lines, never trained on) |
 
 **Synthetic generator requirements:**
 - Renders with a **HarfBuzz/Pango shaping engine**, because Nastaliq is broken without shaping. Plain PIL rendering is not acceptable.
 - Fonts: Jameel Noori Nastaleeq, Noto Nastaliq Urdu, Alvi Nastaleeq, Noto Naskh Arabic, plus 5+ English fonts. More fonts means better generalisation.
 - Text from Urdu Wikipedia and news, English text, and generated mixed Urdu/English lines (about 20% of the data).
-- Augmentations: blur, noise, JPEG artefacts, rotation ±3°, perspective, paper/scan textures, ink bleed, contrast changes, and simulated print-and-scan.
+- Augmentations: blur, noise, JPEG artefacts, rotation ±2° (synth_v1), perspective, paper/scan textures, ink bleed, contrast changes, and simulated print-and-scan.
 - Output: images plus labels in LMDB or as a folder with `labels.tsv`.
 - *(M2 decisions)* Output is a folder of PNGs (1,000 per sub-folder) plus `labels.tsv`, stored at the model input height of 48 px. 3M lines take about **23 GB**. Labels are in logical (reading) order. The base direction is right-to-left for `urdu` and `mixed` lines and left-to-right for `english`. Sample *i* is fully determined by the config seed, so a dataset can be re-created exactly.
 
