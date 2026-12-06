@@ -18,7 +18,7 @@ Downloaded by `scripts/download_fonts.py` from the URLs and checksums in `config
 | Gulzar | Nastaliq | github.com/google/fonts (`ofl/`) | SIL OFL 1.1 | APPROVED | In synth_v1 |
 | Noto Naskh Arabic (Regular, Bold) | Naskh | github.com/notofonts | SIL OFL 1.1 | APPROVED | In synth_v1 |
 | Noto Serif, Source Serif 4, Merriweather, Lora, PT Serif, Open Sans | Latin | github.com/google/fonts (`ofl/`) | SIL OFL 1.1 | APPROVED | In synth_v1 |
-| Jameel Noori Nastaleeq | Nastaliq | Owner's licensed copy (not downloadable; add by hand with `url: null`) | Licensed to the project owner | APPROVED (2026-12-06, owner confirmed the license) | **Most important font**: most Urdu print uses it. Public download sites disagree about its terms, so use only the owner's licensed file, never one from a download site. The font file is never committed. Goes into `synth_v2`. |
+| Jameel Noori Nastaleeq (Regular) | Nastaliq | No official source exists. Downloaded 2026-12-06 from urdulabs.com (URL in `configs/fonts.yaml`); byte-identical to the copy on jameelnoori.com. SHA-256 `39c54f1646a6a4f68408f3a26400e457cb1e52226c284d8c4ab36a3363520e0f`, 10,784,980 bytes | Owner confirmed the project's license. The file itself only says "Free Of Charge For Urdu Lovers"; designer "Urdu Lover", "Version 1; 2008", embedding fsType 4 | APPROVED (2026-12-06, owner decision) | **Most important font**: most Urdu print uses it. 19,658 glyphs. Lacks U+06D3 (ۓ) and U+0658, so the generator skips lines with those for this font. Never committed. Used in `synth_v2`. |
 | Alvi Nastaleeq | Nastaliq | | | CANDIDATE | Find out its license |
 | Mehr Nastaliq | Nastaliq | | | CANDIDATE | |
 

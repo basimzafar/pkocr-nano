@@ -46,6 +46,13 @@ fonts:
     url: https://raw.githubusercontent.com/google/fonts/main/ofl/ptserif/PT_Serif-Web-Regular.ttf
     sha256: a4951fade06ff8f09b7673aa81ffb65a8cd409e24d3289a6dc670bc4dda2557a
     license: OFL-1.1
+  # Not open-licensed: used under the project owner's license (docs/data_sources.md). Used by synth_v2.
+  # No official source exists; this URL (urdulabs.com mirror) gave a file byte-identical to the
+  # jameelnoori.com copy. Name table: "Jameel Noori Nastaleeq, Version 1; 2008", designer "Urdu Lover".
+  - file: JameelNooriNastaleeq-Regular.ttf
+    url: https://pub-27e19785ee934b33bfd4f7ca41f4d0a9.r2.dev/Jameel_Noori_Nastaleeq_Regular_216b19324a.ttf
+    sha256: 39c54f1646a6a4f68408f3a26400e457cb1e52226c284d8c4ab36a3363520e0f
+    license: owner-licensed
   - file: OpenSans[wdth,wght].ttf
     url: https://raw.githubusercontent.com/google/fonts/main/ofl/opensans/OpenSans%5Bwdth,wght%5D.ttf
     sha256: 36643644f318a812aab2d2ed3bb98f8cf0872527f835fe9398d95fe6b9adb878

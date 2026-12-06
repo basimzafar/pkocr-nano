@@ -1,0 +1,66 @@
+# Synthetic text-line generator, version 2: synth_v1 plus Jameel Noori Nastaleeq.
+# Jameel Noori is what most Urdu books and newspapers are printed in, so it becomes the main
+# Urdu font. Everything else is unchanged from synth_v1 except the seed (a new, independent dataset).
+# Don't edit this once a logged training run has used it: make synth_v3 instead.
+
+seed: 20261206
+font_dir: data/fonts
+corpora:
+  urdu: data/corpus/ur.txt
+  english: data/corpus/en.txt
+
+output:
+  height: 48            # stored image height in px (aspect ratio kept) = model input height (PRD 5.2); ~23 GB per 3M lines
+  max_width: 2048       # lines wider than this after resizing are re-drawn with fewer words
+  shard_size: 1000      # images per folder / per labels file
+
+text:
+  script_mix: {urdu: 0.6, english: 0.2, mixed: 0.2}
+  min_words: 1
+  max_words: 12
+  max_chars: 70
+  number_p: 0.15          # chance of inserting a number (year, price, date...) in a line
+  urdu_digits_p: 0.5      # in Urdu lines, share of numbers written with Urdu digits
+  mixed_max_insertions: 3 # English words/numbers inserted into a mixed line
+  english_upper_p: 0.05   # ALL-CAPS headline style
+
+fonts:
+  urdu:                   # p = share of Urdu/mixed lines in this font
+    - {family: Jameel Noori Nastaleeq, weights: [400], p: 0.45}
+    - {family: Noto Nastaliq Urdu, weights: [400, 700], p: 0.20}
+    - {family: Gulzar, weights: [400], p: 0.10}
+    - {family: Noto Naskh Arabic, weights: [400, 700], p: 0.25}
+  latin:
+    - {family: Noto Serif, weights: [400, 700], p: 0.25}
+    - {family: Source Serif 4, weights: [400, 700], p: 0.2}
+    - {family: Merriweather, weights: [400, 700], p: 0.15}
+    - {family: Lora, weights: [400, 700], p: 0.15}
+    - {family: PT Serif, weights: [400], p: 0.15}
+    - {family: Open Sans, weights: [400, 700], p: 0.10}
+  size_px: [30, 60]       # render size before augmentation and resizing
+
+augment:
+  clean_p: 0.1            # share of lines kept perfectly clean (curriculum / sanity)
+  ink_weight_p: 0.3
+  neighbour_lines_p: 0.3
+  rotate_p: 0.5
+  rotate_max_deg: 2.0
+  perspective_p: 0.3
+  perspective_max: 0.04
+  stretch_p: 0.3
+  newsprint_p: 0.4
+  paper_texture_p: 0.7
+  gradient_p: 0.3
+  show_through_p: 0.15
+  ink_max_tone: 70
+  blur_p: 0.4
+  blur_max_sigma: 1.5
+  motion_blur_p: 0.1
+  low_res_p: 0.3
+  noise_p: 0.5
+  noise_max_sigma: 12
+  salt_pepper_p: 0.1
+  contrast_p: 0.4
+  binarize_p: 0.1
+  jpeg_p: 0.4
+  jpeg_min_quality: 25
