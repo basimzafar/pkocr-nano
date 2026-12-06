@@ -19,8 +19,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from pkocr.codec import Codec  # noqa: E402
 from pkocr.data import LineDataset, read_labels  # noqa: E402
-from pkocr.models.crnn import CRNN  # noqa: E402
-from pkocr.training import evaluate  # noqa: E402
+from pkocr.training import build_model, evaluate  # noqa: E402
 
 
 def main() -> None:
@@ -34,8 +33,7 @@ def main() -> None:
 
     state = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
     codec = Codec(state["charset"])
-    m = state["config"]["model"]
-    model = CRNN(codec.num_classes, tuple(m["channels"]), m["lstm_hidden"], m["lstm_layers"], m["dropout"])
+    model = build_model(state["config"], codec)
     model.load_state_dict(state["model"])
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model.to(device)

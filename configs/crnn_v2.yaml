@@ -1,0 +1,43 @@
+# CRNN recogniser, version 2. Trained from scratch (random initialisation).
+# Changes from crnn_v1:
+#  - width_stride 2 (was 4): one output step per 2 px. On synth_v2, Nastaliq lines got only
+#    ~1.7 CTC steps per character at stride 4 (about 25% of them "tight", 0.8-2.5% impossible);
+#    stride 2 gives ~3.4, like English.
+#  - trains on synth_v2 (Jameel Noori Nastaleeq added).
+#  - max_pixels 3,000,000 (was 4,000,000): stride 2 doubles the activations after the second
+#    pooling layer and the LSTM sequence length.
+#  - num_workers 5: the PC has 16 GB RAM and WSL is capped at 8 GB.
+# Don't edit a config that a logged run already used: copy it to a new version instead.
+
+seed: 2
+
+data:
+  charset: configs/charset.txt
+  train_labels: data/synthetic/v2/labels.tsv
+  val_count: 5000          # last N lines of the label file are held out for validation
+
+model:
+  channels: [64, 128, 256, 256, 512, 512]
+  lstm_hidden: 256
+  lstm_layers: 2
+  dropout: 0.2
+  width_stride: 2
+
+train:
+  batch_size: 64
+  max_pixels: 3000000      # batch size shrinks for very wide lines (pixels = batch x 48 x width)
+  lr: 0.001
+  min_lr: 0.00001
+  weight_decay: 0.0001
+  warmup_steps: 2000
+  total_steps: 150000      # ~3 passes over 3M lines at batch 64
+  grad_clip: 5.0
+  amp: true                # mixed precision on the GPU
+  num_workers: 5
+  log_every: 100
+  eval_every: 2000
+  eval_limit: 5000
+  save_every: 1000
+  curriculum:              # start with short lines, then everything (PRD 5.2)
+    - {until: 4000, max_len: 15}
+    - {until: 12000, max_len: 35}

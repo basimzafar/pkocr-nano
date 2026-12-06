@@ -48,7 +48,8 @@ def git_commit() -> str:
 
 def build_model(cfg: dict, codec: Codec) -> CRNN:
     m = cfg["model"]
-    return CRNN(codec.num_classes, tuple(m["channels"]), m["lstm_hidden"], m["lstm_layers"], m["dropout"])
+    return CRNN(codec.num_classes, tuple(m["channels"]), m["lstm_hidden"], m["lstm_layers"], m["dropout"],
+                width_stride=m.get("width_stride", 4))
 
 
 def lr_at(step: int, cfg: dict) -> float:
@@ -59,9 +60,10 @@ def lr_at(step: int, cfg: dict) -> float:
     return t["min_lr"] + 0.5 * (t["lr"] - t["min_lr"]) * (1 + math.cos(math.pi * progress))
 
 
-def ctc_loss(logits: torch.Tensor, widths: torch.Tensor, targets: torch.Tensor, target_lengths: torch.Tensor) -> torch.Tensor:
+def ctc_loss(model: CRNN, logits: torch.Tensor, widths: torch.Tensor, targets: torch.Tensor,
+             target_lengths: torch.Tensor) -> torch.Tensor:
     log_probs = F.log_softmax(logits.float(), dim=-1)
-    input_lengths = CRNN.output_lengths(widths).clamp(max=logits.shape[0])
+    input_lengths = model.output_lengths(widths).clamp(max=logits.shape[0])
     return F.ctc_loss(log_probs, targets, input_lengths, target_lengths, blank=0, reduction="mean", zero_infinity=True)
 
 
@@ -86,7 +88,7 @@ def evaluate(model: CRNN, dataset: LineDataset, codec: Codec, device: torch.devi
         with torch.autocast(device.type, dtype=torch.float16, enabled=amp and device.type == "cuda"):
             logits = model(x.to(device, non_blocking=True))
         best = logits.argmax(-1).cpu().numpy()  # (T, N)
-        lengths = CRNN.output_lengths(widths).clamp(max=best.shape[0]).numpy()
+        lengths = model.output_lengths(widths).clamp(max=best.shape[0]).numpy()
         for k, i in enumerate(idx.tolist()):
             ln = dataset.lines[i]
             visual = codec.decode_greedy(best[: lengths[k], k])
@@ -148,7 +150,7 @@ class Trainer:
             "initialisation": "random",
             "seed": self.cfg["seed"],
             "pretrained_weights_loaded": None,
-            "model": "CRNN (src/pkocr/models/crnn.py)",
+            "model": f"CRNN (src/pkocr/models/crnn.py), width_stride={self.model.width_stride}",
             "parameters": sum(p.numel() for p in self.model.parameters()),
             "config": self.cfg,
             "train_labels": str(labels),
@@ -195,7 +197,7 @@ class Trainer:
         t = self.cfg["train"]
         torch.manual_seed(self.cfg["seed"] + self.step)
         widths = self.train_set.widths()
-        lengths = np.array([len(ln.visual) for ln in self.train_set.lines])
+        lengths = self.train_set.label_lengths()
         sampler = StepBatchSampler(widths, lengths, t["batch_size"], t["max_pixels"], self.cfg["seed"],
                                    start_step=self.step, curriculum=t.get("curriculum"))
         loader = torch.utils.data.DataLoader(self.train_set, batch_sampler=sampler, collate_fn=collate,
@@ -218,7 +220,7 @@ class Trainer:
             x = x.to(self.device, non_blocking=True)
             with torch.autocast(self.device.type, dtype=torch.float16, enabled=self.amp):
                 logits = self.model(x)
-            loss = ctc_loss(logits, widths_b, targets, target_lengths)
+            loss = ctc_loss(self.model, logits, widths_b, targets, target_lengths)
             self.opt.zero_grad(set_to_none=True)
             self.scaler.scale(loss).backward()
             self.scaler.unscale_(self.opt)

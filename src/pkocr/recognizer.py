@@ -14,15 +14,14 @@ import torch
 
 from .codec import Codec, visual_to_text
 from .data import STRIDE, load_image
-from .models.crnn import CRNN
+from .training import build_model
 
 
 class Recognizer:
     def __init__(self, checkpoint: str | Path, device: str | None = None):
         state = torch.load(checkpoint, map_location="cpu", weights_only=False)
         self.codec = Codec(state["charset"])
-        m = state["config"]["model"]
-        self.model = CRNN(self.codec.num_classes, tuple(m["channels"]), m["lstm_hidden"], m["lstm_layers"], m["dropout"])
+        self.model = build_model(state["config"], self.codec)
         self.model.load_state_dict(state["model"])
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model.to(self.device).eval()
@@ -36,7 +35,7 @@ class Recognizer:
             x[k, 0, :, : im.shape[1]] = torch.from_numpy(im)
         logits = self.model(x.to(self.device))
         best = logits.argmax(-1).cpu().numpy()
-        lengths = CRNN.output_lengths(torch.tensor([im.shape[1] for im in images])).numpy()
+        lengths = self.model.output_lengths(torch.tensor([im.shape[1] for im in images])).numpy()
         return [visual_to_text(self.codec.decode_greedy(best[: lengths[k], k])) for k in range(len(images))]
 
     def read(self, path: str | Path) -> str:

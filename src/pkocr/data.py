@@ -72,10 +72,28 @@ def load_image(path: Path, height: int = HEIGHT) -> np.ndarray:
 
 
 class LineDataset(torch.utils.data.Dataset):
+    """Line images + CTC targets.
+
+    __getitem__ (which runs in the DataLoader worker processes) reads only numpy arrays, never
+    the `lines` list. Touching millions of Python objects in forked workers updates their
+    reference counts, which makes every worker gradually copy them all; with 3M lines and
+    several workers that alone can exhaust RAM. Numpy arrays have no per-item refcounts, so
+    the workers keep sharing one copy.
+    """
+
     def __init__(self, lines: list[Line], codec: Codec, height: int = HEIGHT):
-        self.lines = lines
+        self.lines = lines  # main process only (evaluation, curriculum lengths)
         self.codec = codec
         self.height = height
+        self._paths = np.array([str(ln.image).encode("utf-8") for ln in lines], dtype=np.bytes_)
+        encoded = [codec.encode(ln.visual) for ln in lines]
+        self._target_lengths = np.fromiter((len(t) for t in encoded), dtype=np.int64, count=len(encoded))
+        self._target_starts = np.concatenate([[0], np.cumsum(self._target_lengths)[:-1]]).astype(np.int64)
+        dtype = np.int16 if codec.num_classes < 2 ** 15 else np.int32
+        self._targets = np.fromiter((c for t in encoded for c in t), dtype=dtype, count=int(self._target_lengths.sum()))
+
+    def label_lengths(self) -> np.ndarray:
+        return self._target_lengths
 
     def __len__(self) -> int:
         return len(self.lines)
@@ -91,8 +109,9 @@ class LineDataset(torch.utils.data.Dataset):
         return out
 
     def __getitem__(self, i: int):
-        ln = self.lines[i]
-        return load_image(ln.image, self.height), self.codec.encode(ln.visual), i
+        path = Path(self._paths[i].decode("utf-8"))
+        s, n = self._target_starts[i], self._target_lengths[i]
+        return load_image(path, self.height), self._targets[s: s + n].tolist(), i
 
 
 def collate(batch):
