@@ -18,7 +18,7 @@ Downloaded by `scripts/download_fonts.py` from the URLs and checksums in `config
 | Gulzar | Nastaliq | github.com/google/fonts (`ofl/`) | SIL OFL 1.1 | APPROVED | In synth_v1 |
 | Noto Naskh Arabic (Regular, Bold) | Naskh | github.com/notofonts | SIL OFL 1.1 | APPROVED | In synth_v1 |
 | Noto Serif, Source Serif 4, Merriweather, Lora, PT Serif, Open Sans | Latin | github.com/google/fonts (`ofl/`) | SIL OFL 1.1 | APPROVED | In synth_v1 |
-| Jameel Noori Nastaleeq | Nastaliq | Many download sites, no official source | **UNCLEAR** | CANDIDATE | **Most important missing font**: most Urdu print uses it. Checked 2026-12-06: download sites disagree ("personal use" vs "redistribution allowed"), none cites a license document, and the rights holder is unclear (designer Ahmed Mirza Jamil; Monotype collaborated on the original 1981 typeface). **Don't use until the owner gets written terms from the rights holder.** Meanwhile, UPTI 1.0 (below) provides Noori-style Nastaliq images under CC BY 4.0. |
+| Jameel Noori Nastaleeq | Nastaliq | Owner's licensed copy (not downloadable; add by hand with `url: null`) | Licensed to the project owner | APPROVED (2026-12-06, owner confirmed the license) | **Most important font**: most Urdu print uses it. Public download sites disagree about its terms, so use only the owner's licensed file, never one from a download site. The font file is never committed. Goes into `synth_v2`. |
 | Alvi Nastaleeq | Nastaliq | | | CANDIDATE | Find out its license |
 | Mehr Nastaliq | Nastaliq | | | CANDIDATE | |
 
