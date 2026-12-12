@@ -8,8 +8,13 @@ When finished, copy runs/<name>/provenance_entry.md into docs/provenance.md.
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
+
+# Varying batch shapes (width-bucketed lines) fragment the CUDA cache; expandable segments keep the
+# peak near what is actually used, so the 12 GB card doesn't spill into slow shared memory.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import yaml
 

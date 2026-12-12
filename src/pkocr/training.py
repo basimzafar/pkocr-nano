@@ -6,6 +6,7 @@ seed, or resumes from its OWN last checkpoint. There is no option to load other 
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import math
@@ -124,6 +125,10 @@ class Trainer:
         self.packed = PackedImages(ROOT / cfg["data"]["packed"], labels) if cfg["data"].get("packed") else None
         self.train_set = LineDataset(lines[:-n_val], self.codec, packed=self.packed, row_start=0)
         self.val_set = LineDataset(lines[-n_val:], self.codec, packed=self.packed, row_start=len(lines) - n_val)
+        if self.packed:  # training only needs the arrays: free ~3 GB of Line objects (WSL has 8 GB)
+            self.train_set.release_lines()
+            del lines
+            gc.collect()
 
         self.model = build_model(cfg, self.codec).to(self.device)
         self.opt = torch.optim.AdamW(self.model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])

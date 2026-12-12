@@ -145,7 +145,15 @@ class LineDataset(torch.utils.data.Dataset):
         return self._target_lengths
 
     def __len__(self) -> int:
-        return len(self.lines)
+        return len(self._target_lengths)
+
+    def release_lines(self) -> None:
+        """Free the Line objects (several GB for 3M lines) once only the arrays are needed. Packed
+        datasets only: widths and images then come from the packed index."""
+        if self._packed_path is None:
+            raise ValueError("release_lines() needs a packed dataset")
+        self.lines = None
+        self._paths = np.array([], dtype=np.bytes_)  # PNG paths: unused when reading the packed file
 
     def widths(self) -> np.ndarray:
         """Image widths after resizing to `height` (fast for PNGs: reads only the header)."""

@@ -4,7 +4,7 @@
 #    ~1.7 CTC steps per character at stride 4 (about 25% of them "tight", 0.8-2.5% impossible);
 #    stride 2 gives ~3.4, like English.
 #  - trains on synth_v2 (Jameel Noori Nastaleeq added).
-#  - max_pixels 3,000,000 (was 4,000,000): stride 2 doubles the activations after the second
+#  - max_pixels 2,000,000 (was 4,000,000): stride 2 doubles the activations after the second
 #    pooling layer and the LSTM sequence length.
 #  - num_workers 5: the PC has 16 GB RAM and WSL is capped at 8 GB.
 #  - reads images from the packed copy (scripts/pack_dataset.py) and takes each batch as a run of
@@ -29,7 +29,8 @@ model:
 
 train:
   batch_size: 64
-  max_pixels: 3000000      # batch size shrinks for very wide lines (pixels = batch x 48 x width)
+  max_pixels: 2000000      # batch size shrinks for very wide lines (pixels = batch x 48 x width).
+                           # 3M filled the 12 GB GPU on the widest batches (smoke test 2026-12-12).
   lr: 0.001
   min_lr: 0.00001
   weight_decay: 0.0001
