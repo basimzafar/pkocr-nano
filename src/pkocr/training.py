@@ -25,6 +25,7 @@ from .codec import Codec, visual_to_text
 from .data import LineDataset, PackedImages, StepBatchSampler, collate, read_labels
 from .metrics import ErrorCounts
 from .models.crnn import CRNN
+from .progress import Progress
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -115,6 +116,7 @@ class Trainer:
 
         self.codec = Codec.from_file(ROOT / cfg["data"]["charset"])
         labels = ROOT / cfg["data"]["train_labels"]
+        print("loading the line list (takes a minute or two for 3M lines)...", flush=True)
         lines = read_labels(labels)
         n_val = cfg["data"]["val_count"]
         if len(lines) <= n_val:
@@ -218,6 +220,9 @@ class Trainer:
         except ImportError:
             tb = None
 
+        progress = Progress(self.run_dir / "train.log", t["total_steps"], t["eval_every"],
+                            lambda step: sampler.pixels_between(step, t["total_steps"]), start_step=self.step)
+        progress.log(f"training from step {self.step:,} to {t['total_steps']:,}; waiting for the first batches...")
         self.model.train()
         t0, seen, run_loss = time.time(), 0, 0.0
         for x, widths_b, targets, target_lengths, _ in loader:
@@ -238,12 +243,14 @@ class Trainer:
             self.scaler.update()
             self.step += 1
             seen += x.shape[0]
-            run_loss += loss.item()
+            step_loss = loss.item()
+            run_loss += step_loss
+            progress.step(self.step, x.numel(), step_loss)
 
             if self.step % t["log_every"] == 0:
                 dt = time.time() - t0
                 avg = run_loss / t["log_every"]
-                print(f"step {self.step:>7}  loss {avg:.4f}  lr {lr:.2e}  {seen / dt:,.0f} lines/s", flush=True)
+                progress.log(f"step {self.step:>7}  loss {avg:.4f}  lr {lr:.2e}  {seen / dt:,.0f} lines/s  {progress.eta()}")
                 if tb:
                     tb.add_scalar("train/loss", avg, self.step)
                     tb.add_scalar("train/lr", lr, self.step)
@@ -251,11 +258,12 @@ class Trainer:
                 t0, seen, run_loss = time.time(), 0, 0.0
 
             if self.step % t["eval_every"] == 0 or self.step == t["total_steps"]:
+                t_eval = progress.evaluating()
                 res = evaluate(self.model, self.val_set, self.codec, self.device, amp=self.amp,
                                limit=t.get("eval_limit"), num_workers=min(2, t["num_workers"]))
                 s = res["summary"]
                 msg = "  ".join(f"{k} {v['cer']:.2%}" for k, v in s.items() if k.startswith("script=") or k == "all")
-                print(f"step {self.step:>7}  VAL CER  {msg}", flush=True)
+                progress.log(f"step {self.step:>7}  VAL CER  {msg}")
                 if tb:
                     for k, v in s.items():
                         tb.add_scalar(f"val_cer/{k}", v["cer"], self.step)
@@ -266,10 +274,12 @@ class Trainer:
                     self.best_cer = s["all"]["cer"]
                     self._save("best.pt")
                 self._save("last.pt")
+                progress.evaluated(t_eval)
+                t0 += time.time() - t_eval  # don't count the check as training time
             elif self.step % t["save_every"] == 0:
                 self._save("last.pt")
 
         self._save("last.pt")
         if tb:
             tb.close()
-        print(f"finished at step {self.step}; best validation CER {self.best_cer:.2%}")
+        progress.log(f"finished at step {self.step}; best validation CER {self.best_cer:.2%}")

@@ -250,6 +250,24 @@ class StepBatchSampler(torch.utils.data.Sampler):
             buckets = [keep[i: i + bucket_size] for i in range(0, len(keep), bucket_size)]
             self.stages.append((stage["until"], buckets))
 
+    def pixels_between(self, start: int, end: int) -> float:
+        """Expected pixels in batches start..end-1 (for time estimates)."""
+        if not hasattr(self, "_mean_pixels"):
+            self._mean_pixels = []
+            for _, buckets in self.stages:
+                size = np.array([len(b) for b in buckets], dtype=np.float64)
+                widest = np.array([self.widths[b].max() for b in buckets], dtype=np.float64) * HEIGHT
+                n = np.clip(self.max_pixels // np.maximum(widest, 1), 1, np.minimum(self.batch_size, size))
+                # a contiguous batch is about as wide as its bucket's average line
+                width = np.array([self.widths[b].mean() for b in buckets]) * HEIGHT if self.contiguous else widest
+                self._mean_pixels.append(float((size / size.sum() * n * width).sum()))
+        total, at = 0.0, start
+        for (until, _), mean in zip(self.stages, self._mean_pixels):
+            stop = end if until is None else min(until, end)
+            if stop > at:
+                total, at = total + (stop - at) * mean, stop
+        return total
+
     def batch(self, step: int) -> list[int]:
         buckets = next(b for until, b in self.stages if until is None or step < until)
         rng = np.random.default_rng([self.seed, step])
