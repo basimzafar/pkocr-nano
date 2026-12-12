@@ -11,6 +11,9 @@ Other columns (font, source) are kept as metadata.
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
+import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,11 +39,12 @@ class Line:
     meta: dict
 
 
-def png_width(path: Path) -> int | None:
+def png_size(path: Path) -> tuple[int, int] | None:
+    """(width, height) from a PNG header, or None if not a PNG."""
     with open(path, "rb") as f:
         head = f.read(24)
     if head[:8] == b"\x89PNG\r\n\x1a\n":
-        return struct.unpack(">I", head[16:20])[0]
+        return struct.unpack(">II", head[16:24])
     return None
 
 
@@ -64,11 +68,42 @@ def load_image(path: Path, height: int = HEIGHT) -> np.ndarray:
     img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise FileNotFoundError(path)
+    return to_ink(img, height)
+
+
+def to_ink(img: np.ndarray, height: int = HEIGHT) -> np.ndarray:
     h, w = img.shape
     if h != height:
         new_w = max(STRIDE, round(w * height / h))
         img = cv2.resize(img, (new_w, height), interpolation=cv2.INTER_AREA if h > height else cv2.INTER_CUBIC)
     return 1.0 - img.astype(np.float32) / 255.0
+
+
+class PackedImages:
+    """A dataset packed by scripts/pack_dataset.py: all PNGs in one file, sorted by width.
+
+    Refuses to load if labels.tsv changed since packing (rows would no longer match).
+    """
+
+    def __init__(self, folder: Path, labels: Path):
+        self.folder = Path(folder)
+        meta = json.loads((self.folder / "meta.json").read_text(encoding="utf-8"))
+        h = hashlib.sha256()
+        with open(labels, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 22), b""):
+                h.update(chunk)
+        if h.hexdigest() != meta["labels_sha256"]:
+            raise SystemExit(f"{labels} changed since {self.folder} was packed; re-run scripts/pack_dataset.py")
+        self.meta = meta
+        idx = np.load(self.folder / "index.npz")
+        n = meta["lines"]
+        self.offset = np.empty(n, np.int64)
+        self.length = np.empty(n, np.int32)
+        self.width = np.empty(n, np.int32)
+        self.offset[idx["row"]] = idx["offset"]  # by labels.tsv data row
+        self.length[idx["row"]] = idx["length"]
+        self.width[idx["row"]] = idx["width"]
+        self.path = self.folder / "images.bin"
 
 
 class LineDataset(torch.utils.data.Dataset):
@@ -81,10 +116,24 @@ class LineDataset(torch.utils.data.Dataset):
     the workers keep sharing one copy.
     """
 
-    def __init__(self, lines: list[Line], codec: Codec, height: int = HEIGHT):
+    def __init__(self, lines: list[Line], codec: Codec, height: int = HEIGHT,
+                 packed: PackedImages | None = None, row_start: int = 0):
+        """`packed`: read images from a packed file instead of the PNG folder. `row_start`: data row of
+        labels.tsv that lines[0] came from (e.g. the validation lines start at len(all) - val_count)."""
         self.lines = lines  # main process only (evaluation, curriculum lengths)
         self.codec = codec
         self.height = height
+        self._packed_path = None
+        if packed is not None:
+            if height != HEIGHT:
+                raise ValueError("packed datasets store widths for the standard height")
+            rows = slice(row_start, row_start + len(lines))
+            if rows.stop > len(packed.offset):
+                raise ValueError("lines extend past the packed dataset")
+            self._packed_path = str(packed.path)
+            self._offset, self._length = packed.offset[rows].copy(), packed.length[rows].copy()
+            self._width = packed.width[rows].copy()
+        self._fd, self._fd_pid = None, None
         self._paths = np.array([str(ln.image).encode("utf-8") for ln in lines], dtype=np.bytes_)
         encoded = [codec.encode(ln.visual) for ln in lines]
         self._target_lengths = np.fromiter((len(t) for t in encoded), dtype=np.int64, count=len(encoded))
@@ -100,18 +149,57 @@ class LineDataset(torch.utils.data.Dataset):
 
     def widths(self) -> np.ndarray:
         """Image widths after resizing to `height` (fast for PNGs: reads only the header)."""
+        if self._packed_path is not None:
+            return self._width.copy()
         out = np.empty(len(self.lines), dtype=np.int32)
         for i, ln in enumerate(self.lines):
-            w = png_width(ln.image)
-            if w is None or ln.image.suffix.lower() != ".png" or self.height != HEIGHT:
-                w = load_image(ln.image, self.height).shape[1]
-            out[i] = w
+            size = png_size(ln.image)
+            if size is None or size[1] != self.height:  # not a PNG at the model height: load it to resize
+                out[i] = load_image(ln.image, self.height).shape[1]
+            else:
+                out[i] = size[0]
         return out
 
-    def __getitem__(self, i: int):
-        path = Path(self._paths[i].decode("utf-8"))
+    def _target(self, i: int) -> list[int]:
         s, n = self._target_starts[i], self._target_lengths[i]
-        return load_image(path, self.height), self._targets[s: s + n].tolist(), i
+        return self._targets[s: s + n].tolist()
+
+    def __getitem__(self, i: int):
+        if self._packed_path is not None:
+            return self.__getitems__([i])[0]
+        path = Path(self._paths[i].decode("utf-8"))
+        return load_image(path, self.height), self._target(i), i
+
+    def __getitems__(self, indices: list[int]) -> list:
+        """A whole batch at once (the DataLoader calls this). From a packed file, lines that lie close
+        together are fetched with one read, so a width-similar batch costs about one disk seek."""
+        if self._packed_path is None:
+            return [self[i] for i in indices]
+        if self._fd is None or self._fd_pid != os.getpid():  # one file handle per worker process
+            self._fd, self._fd_pid = os.open(self._packed_path, os.O_RDONLY), os.getpid()
+        idx = np.asarray(indices)
+        order = idx[np.argsort(self._offset[idx], kind="stable")]
+        images = {}
+        k = 0
+        while k < len(order):  # group into runs with gaps under 1 MB and read each run once
+            j = k + 1
+            while (j < len(order) and self._offset[order[j]] - (self._offset[order[j - 1]] + self._length[order[j - 1]]) < (1 << 20)
+                   and self._offset[order[j]] + self._length[order[j]] - self._offset[order[k]] < (16 << 20)):
+                j += 1
+            start = int(self._offset[order[k]])
+            end = int(self._offset[order[j - 1]] + self._length[order[j - 1]])
+            buf = os.pread(self._fd, end - start, start)
+            for i in order[k:j]:
+                o = int(self._offset[i]) - start
+                img = cv2.imdecode(np.frombuffer(buf, np.uint8, int(self._length[i]), o), cv2.IMREAD_GRAYSCALE)
+                images[int(i)] = to_ink(img, self.height)
+            k = j
+        return [(images[int(i)], self._target(int(i)), int(i)) for i in indices]
+
+    def __getstate__(self):  # file handles don't cross process boundaries
+        state = self.__dict__.copy()
+        state["_fd"], state["_fd_pid"] = None, None
+        return state
 
 
 def collate(batch):
@@ -134,7 +222,12 @@ class StepBatchSampler(torch.utils.data.Sampler):
     """
 
     def __init__(self, widths: np.ndarray, label_lengths: np.ndarray, batch_size: int, max_pixels: int,
-                 seed: int, start_step: int = 0, curriculum: list[dict] | None = None, bucket_size: int = 2048):
+                 seed: int, start_step: int = 0, curriculum: list[dict] | None = None, bucket_size: int = 2048,
+                 contiguous: bool = False):
+        """contiguous: take each batch as a random run of consecutive lines (in width order) inside its
+        bucket instead of a random subset of the bucket. With a packed dataset (stored in width order)
+        a batch is then one short disk read; the lines are still random content of about equal width."""
+        self.contiguous = contiguous
         self.widths = widths
         self.batch_size = batch_size
         self.max_pixels = max_pixels
@@ -156,6 +249,9 @@ class StepBatchSampler(torch.utils.data.Sampler):
         bucket = buckets[int(rng.choice(len(buckets), p=sizes / sizes.sum()))]
         widest = int(self.widths[bucket].max()) * HEIGHT
         n = max(1, min(self.batch_size, self.max_pixels // max(widest, 1), len(bucket)))
+        if self.contiguous:
+            start = int(rng.integers(0, len(bucket) - n + 1))
+            return bucket[start: start + n].tolist()
         return rng.choice(bucket, size=n, replace=False).tolist()
 
     def __iter__(self):

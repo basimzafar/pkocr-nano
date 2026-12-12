@@ -21,7 +21,7 @@ import torch.nn.functional as F
 import yaml
 
 from .codec import Codec, visual_to_text
-from .data import LineDataset, StepBatchSampler, collate, read_labels
+from .data import LineDataset, PackedImages, StepBatchSampler, collate, read_labels
 from .metrics import ErrorCounts
 from .models.crnn import CRNN
 
@@ -120,8 +120,10 @@ class Trainer:
             raise SystemExit(f"{labels}: {len(lines)} lines, need more than val_count={n_val}")
         # The last val_count lines are held out for validation. Synthetic samples are
         # independent draws, so this split is unbiased.
-        self.train_set = LineDataset(lines[:-n_val], self.codec)
-        self.val_set = LineDataset(lines[-n_val:], self.codec)
+        # data.packed: read images from scripts/pack_dataset.py output (needed on a hard disk).
+        self.packed = PackedImages(ROOT / cfg["data"]["packed"], labels) if cfg["data"].get("packed") else None
+        self.train_set = LineDataset(lines[:-n_val], self.codec, packed=self.packed, row_start=0)
+        self.val_set = LineDataset(lines[-n_val:], self.codec, packed=self.packed, row_start=len(lines) - n_val)
 
         self.model = build_model(cfg, self.codec).to(self.device)
         self.opt = torch.optim.AdamW(self.model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])
@@ -156,6 +158,7 @@ class Trainer:
             "train_labels": str(labels),
             "train_labels_sha256": _sha256(labels),
             "dataset_meta": json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else None,
+            "packed_images": self.packed.meta if self.packed else None,
             "charset_sha256": _sha256(ROOT / self.cfg["data"]["charset"]),
             "torch": torch.__version__,
             "python": platform.python_version(),
@@ -199,7 +202,8 @@ class Trainer:
         widths = self.train_set.widths()
         lengths = self.train_set.label_lengths()
         sampler = StepBatchSampler(widths, lengths, t["batch_size"], t["max_pixels"], self.cfg["seed"],
-                                   start_step=self.step, curriculum=t.get("curriculum"))
+                                   start_step=self.step, curriculum=t.get("curriculum"),
+                                   contiguous=t.get("contiguous_batches", False))
         loader = torch.utils.data.DataLoader(self.train_set, batch_sampler=sampler, collate_fn=collate,
                                              num_workers=t["num_workers"], pin_memory=self.device.type == "cuda",
                                              persistent_workers=t["num_workers"] > 0)
