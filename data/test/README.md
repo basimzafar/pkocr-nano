@@ -60,6 +60,23 @@ lines/jang_2026-11-04_p3_l11.png	mixed	newspaper	میں نے iPhone 15 خرید�
 exactly the format above (`lines/*.png` + `labels.tsv`), plus `boxes.jsonl` (page path and box of every
 saved line, so lines can be reviewed or re-cut). It does **no OCR**: every transcription is typed by a person.
 
+**Typing the held-out test pages** (the 42 `test` pages in `data/real/splits.tsv`): from PowerShell in the
+repo folder run
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\label_test_pages.ps1
+```
+
+It starts the tool in WSL and opens it in Edge with a profile and cache kept in `.edge_labelling` (on E:).
+Each page has a target: 20 lines per book page, 30 per newspaper page (1,060 in all; change with
+`--quota-book` / `--quota-newspaper`). Lines above a page's target don't count. The top bar and the
+PowerShell window show lines done, your pace (seconds per line) and the typing time left; pauses over
+10 minutes count as breaks. Everything is saved as you go: stop and restart whenever you like.
+`-Split finetune` does the same for the fine-tuning pages, into `data/real/finetune_lines`; the tool
+refuses to mix pages of the two splits in one folder.
+
+Other pages:
+
 ```bash
 # in WSL, from the repo with the venv active
 python scripts/label_lines.py --pages data/real/newspapers/pages --out data/test --source newspaper
