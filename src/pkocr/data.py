@@ -71,17 +71,33 @@ def load_image(path: Path, height: int = HEIGHT) -> np.ndarray:
     return to_ink(img, height)
 
 
+def text_is_lighter(img: np.ndarray) -> bool:
+    """True for light text on a darker background: the pixels furthest from the background (the
+    median) are lighter than it. Dark text on dim or tinted paper is not inverted."""
+    d = img.astype(np.float32) - np.median(img)
+    far = np.abs(d) > np.percentile(np.abs(d), 85)
+    return bool(far.any() and d[far].mean() > 0)
+
+
 def to_ink(img: np.ndarray, height: int = HEIGHT) -> np.ndarray:
-    """Resize to `height` and map to ink (1 = ink, 0 = paper). Light text on a dark background (the
-    median pixel is dark) is inverted first, so the model always sees dark-on-light. Synthetic lines
-    are all dark-on-light and unaffected; real ones (white headlines on dark bands) need it."""
-    if np.median(img) < 128:
+    """Resize to `height` and map to ink (1 = ink, 0 = paper).
+
+    Light-on-dark lines are inverted, and contrast is stretched so the background (the median) becomes
+    white and the darkest 1% black: scans of yellowed or tinted paper then look like the clean synthetic
+    lines. Chosen on UTRSet-Real *train* lines with crnn_v2_001 (CER 29.3% -> 27.7%; inversion alone
+    made no difference). Synthetic lines are almost unchanged.
+    """
+    if text_is_lighter(img):
         img = 255 - img
     h, w = img.shape
     if h != height:
         new_w = max(STRIDE, round(w * height / h))
         img = cv2.resize(img, (new_w, height), interpolation=cv2.INTER_AREA if h > height else cv2.INTER_CUBIC)
-    return 1.0 - img.astype(np.float32) / 255.0
+    img = img.astype(np.float32)
+    lo, bg = np.percentile(img, 1), np.median(img)
+    if bg - lo > 10:  # leave blank or nearly blank images alone
+        img = np.clip((img - lo) / (bg - lo), 0.0, 1.0) * 255.0
+    return 1.0 - img / 255.0
 
 
 class PackedImages:

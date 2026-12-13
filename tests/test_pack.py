@@ -93,6 +93,9 @@ def test_dark_background_is_inverted():
     light = np.full((48, 100), 230, np.uint8)
     light[20:28, 10:90] = 20                      # dark text on light paper
     assert np.allclose(to_ink(light), to_ink(255 - light))  # same ink map for light text on dark
+    tinted = (light.astype(np.float32) * 0.45 + 10).astype(np.uint8)  # same line on dim, dark paper
+    assert np.median(tinted) < 128
+    assert to_ink(tinted)[24, 50] > 0.9 and to_ink(tinted)[5, 50] < 0.1  # text stays ink, paper becomes white
 
 
 def test_mixed_sampler_offsets_and_share():
