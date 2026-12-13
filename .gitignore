@@ -32,3 +32,6 @@ wsl_swap/
 
 # Edge profile used by scripts/label_test_pages.ps1 (kept on E:, not C:)
 .edge_labelling/
+
+# Third-party datasets (licensed separately; not redistributed)
+data/external/
