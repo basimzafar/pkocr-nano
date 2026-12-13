@@ -144,3 +144,53 @@ def test_wrong_header_rejected(tmp_path):
     p.write_text("img\ttext\n", encoding="utf-8")
     with pytest.raises(ValueError):
         L.append_label(p, ["lines/a.png", "urdu", "book", "x"])
+
+
+# --------------------------------------------------------------------------- --split mode: progress and pace
+
+def test_typing_pace_skips_breaks():
+    # 4 lines 30 s apart, a 2 h break, then 3 lines 60 s apart
+    t = [0, 30, 60, 90, 7290, 7350, 7410]
+    active, timed = L.typing_pace(t, break_s=600)
+    assert (active, timed) == (90 + 120, 5)
+
+
+def test_progress_counts_quota_and_estimates_time():
+    pages = [{"path": "a.jpg", "source": "book", "quota": 2}, {"path": "b.jpg", "source": "newspaper", "quota": 3}]
+    lines = [{"page": "a.jpg", "created": 1000 + 40 * i} for i in range(4)]       # 2 over a's quota
+    lines += [{"page": "b.jpg", "created": 1160 + 40 * i} for i in range(2)]
+    p = L.progress(lines, pages, now=1400)
+    assert (p["done"], p["target"], p["pages_done"]) == (4, 5, 1)
+    assert p["by_source"] == {"book": {"done": 2, "target": 2}, "newspaper": {"done": 2, "target": 3}}
+    assert p["sec_per_line"] == 40 and p["left_s"] == 40
+    assert "4/5 lines" in L.progress_line(p) and "typing left" in L.progress_line(p)
+    few = L.progress(lines[:3], pages, now=1400)
+    assert few["sec_per_line"] is None and "estimating" in L.progress_line(few)
+
+
+def _split_setup(tmp_path):
+    real = tmp_path / "real"
+    for name in ("t1.png", "t2.png", "f1.png"):
+        img, _ = text_page(3)
+        L.write_png(real / "pages" / name, img)
+    (real / "splits.tsv").write_text("file\tsource\tgroup\tsplit\npages/t1.png\tbook\tx\ttest\n"
+                                     "pages/t2.png\tnewspaper\tx\ttest\npages/f1.png\tbook\tx\tfinetune\n",
+                                     encoding="utf-8")
+    return real / "splits.tsv"
+
+
+def test_split_pages_sources_and_no_mixing(tmp_path):
+    splits = _split_setup(tmp_path)
+    test = L.read_splits(splits, "test")
+    assert [(p.name, s) for p, s in test] == [("t1.png", "book"), ("t2.png", "newspaper")]
+    quota = {"book": 2, "newspaper": 3}
+    app = L.App([p.resolve() for p, _ in test], tmp_path / "out", "book", {p.resolve(): s for p, s in test}, quota)
+    st = app.state()
+    assert [(pg["source"], pg["quota"]) for pg in st["pages"]] == [("book", 2), ("newspaper", 3)]
+    assert st["progress"]["target"] == 5 and st["progress"]["done"] == 0
+    app.store.save(app.pages[0], app.image(0), [0, 0, 100, 20], "abc", "english", "book")
+    assert app.report()["done"] == 1
+    # The finetune split must not write into a folder that holds test-page lines.
+    fin = L.read_splits(splits, "finetune")
+    with pytest.raises(SystemExit, match="outside this split"):
+        L.App([p.resolve() for p, _ in fin], tmp_path / "out", "book", {p.resolve(): s for p, s in fin}, quota)

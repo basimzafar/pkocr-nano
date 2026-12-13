@@ -29,3 +29,6 @@ preview*.png
 
 # WSL swap file (set in %USERPROFILE%\.wslconfig); up to 8 GB, in use while WSL runs
 wsl_swap/
+
+# Edge profile used by scripts/label_test_pages.ps1 (kept on E:, not C:)
+.edge_labelling/

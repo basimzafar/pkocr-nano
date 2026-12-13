@@ -1,8 +1,11 @@
 """Local web tool for cutting text lines out of page images and typing their transcriptions.
 
+    python scripts/label_lines.py --split test          # the held-out test pages in data/real/splits.tsv
     python scripts/label_lines.py --pages data/real/newspapers/pages --out data/test --source newspaper
 
-Then open http://localhost:8765 in a browser. Output format and transcription rules:
+Then open http://localhost:8765 in a browser. With --split, the page shows how many lines are done
+against a per-page target and estimates the typing time left from your own pace; the terminal
+prints the same after every saved line. Output format and transcription rules:
 data/test/README.md. Humans type every transcription; this tool does NOT run any OCR
 (PRD section 0 and "Labelling real data").
 
@@ -41,6 +44,10 @@ from pkocr.codec import has_arabic  # noqa: E402
 from pkocr.testset import COLUMNS, SCRIPTS, SOURCES  # noqa: E402
 
 HEADER = "\t".join(COLUMNS)
+SPLITS_FILE = ROOT / "data/real/splits.tsv"
+SPLIT_OUT = {"test": ROOT / "data/test", "finetune": ROOT / "data/real/finetune_lines"}
+QUOTA = {"book": 20, "newspaper": 30}   # lines to type per page, by source (--split mode)
+BREAK_S = 600                           # a pause longer than this between two saved lines is a break
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 HTML_PATH = Path(__file__).with_name("label_lines.html")
 TARGETS = {
@@ -243,6 +250,86 @@ def split_lines(gray: np.ndarray, pad: int | None = None) -> list[tuple[int, int
     return boxes
 
 
+# --------------------------------------------------------------------------- split pages + progress
+
+def read_splits(path: Path, split: str) -> list[tuple[Path, str]]:
+    """(page path, source) of every page in one split of data/real/splits.tsv."""
+    rows = [ln.split("\t") for ln in path.read_text(encoding="utf-8").splitlines()[1:] if ln.strip()]
+    out = [(path.parent / r[0], r[1]) for r in rows if len(r) >= 4 and r[3] == split]
+    if not out:
+        raise SystemExit(f"{path}: no pages in split {split!r}")
+    missing = [str(p) for p, _ in out if not p.is_file()]
+    if missing:
+        raise SystemExit(f"{len(missing)} page(s) listed in {path} are missing, e.g. {missing[0]}")
+    return out
+
+
+def _fmt_dur(s: float) -> str:
+    m = int(round(s / 60))
+    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
+
+
+def typing_pace(times: list[float], break_s: float = BREAK_S) -> tuple[float, int]:
+    """(active seconds, lines timed) from the save times of lines.
+
+    Gaps up to break_s count as typing time; a longer gap is a break, and the line after it starts a
+    new sitting (its own time is unknown, so it is not counted).
+    """
+    t = sorted(times)
+    active, timed = 0.0, 0
+    for a, b in zip(t, t[1:]):
+        if b - a <= break_s:
+            active += b - a
+            timed += 1
+    return active, timed
+
+
+def progress(lines: list[dict], pages: list[dict], now: float | None = None) -> dict:
+    """Lines done against the per-page quotas, pace and typing time left.
+
+    lines: store lines (need "page" and "created" epoch seconds); pages: dicts with "path", "source", "quota".
+    Lines above a page's quota count toward nothing: the target is spread over many pages.
+    """
+    now = time.time() if now is None else now
+    per_page: dict[str, int] = {}
+    for ln in lines:
+        if ln.get("page"):
+            per_page[ln["page"]] = per_page.get(ln["page"], 0) + 1
+    by_source: dict[str, list[int]] = {}
+    for pg in pages:
+        d = by_source.setdefault(pg["source"], [0, 0])
+        d[0] += min(per_page.get(pg["path"], 0), pg["quota"])
+        d[1] += pg["quota"]
+    done = sum(d[0] for d in by_source.values())
+    target = sum(d[1] for d in by_source.values())
+    times = [ln["created"] for ln in lines if ln.get("created")]
+    active, timed = typing_pace(times)
+    sec_per_line = active / timed if timed >= 5 else None
+    today0 = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+    today = [t for t in times if t >= today0]
+    today_active, _ = typing_pace(today)
+    left = max(0, target - done)
+    return {
+        "done": done, "target": target, "pages_done": sum(1 for pg in pages if per_page.get(pg["path"], 0) >= pg["quota"]),
+        "pages": len(pages), "by_source": {k: {"done": v[0], "target": v[1]} for k, v in by_source.items()},
+        "sec_per_line": sec_per_line, "left_s": left * sec_per_line if sec_per_line else None,
+        "active_s": active, "today_lines": len(today), "today_active_s": today_active,
+    }
+
+
+def progress_line(p: dict) -> str:
+    parts = [f"{p['done']:,}/{p['target']:,} lines ({100 * p['done'] / max(1, p['target']):.1f}%)",
+             "  ".join(f"{k} {v['done']}/{v['target']}" for k, v in sorted(p["by_source"].items())),
+             f"pages finished {p['pages_done']}/{p['pages']}"]
+    if p["sec_per_line"]:
+        parts.append(f"{p['sec_per_line']:.0f} s/line")
+        parts.append(f"typing left ~{_fmt_dur(p['left_s'])}")
+    else:
+        parts.append("typing left: estimating (after 5 lines)")
+    parts.append(f"today {p['today_lines']} lines in {_fmt_dur(p['today_active_s'])}")
+    return time.strftime("%H:%M") + "  " + "  |  ".join(parts)
+
+
 # --------------------------------------------------------------------------- label store
 
 def read_labels(path: Path) -> list[list[str]]:
@@ -348,7 +435,7 @@ class Store:
             write_png(self.out / rel, crop(image, box))
             append_label(self.labels, [rel, script, source, text])
             rec = {"image": rel, "page": str(page_path), "box": list(box), "script": script,
-                   "source": source, "saved": time.strftime("%Y-%m-%dT%H:%M:%S")}
+                   "source": source, "saved": time.strftime("%Y-%m-%dT%H:%M:%S"), "created": round(time.time(), 1)}
             recs = self.read_boxes()
             recs.append(rec)
             self.write_boxes(recs)
@@ -405,7 +492,7 @@ class Store:
                 image, script, source, text = (r + ["", "", "", ""])[:4]
                 b = boxes.get(image, {})
                 out.append({"image": image, "script": script, "source": source, "text": text,
-                            "page": b.get("page"), "box": b.get("box")})
+                            "page": b.get("page"), "box": b.get("box"), "created": b.get("created")})
             return out
 
     def stats(self) -> dict:
@@ -470,10 +557,20 @@ def find_pages(dirs: list[Path]) -> list[Path]:
 # --------------------------------------------------------------------------- HTTP server
 
 class App:
-    def __init__(self, pages: list[Path], out: Path, source: str):
+    def __init__(self, pages: list[Path], out: Path, source: str, page_sources: dict[Path, str] | None = None,
+                 quota: dict[str, int] | None = None):
         self.pages = pages
         self.store = Store(out)
         self.source = source
+        self.page_sources = page_sources or {}   # --split: each page's source from splits.tsv
+        self.quota = quota or {}
+        if self.page_sources:
+            # A line from a page outside this split in the same folder would mix test and training pages.
+            ours = {str(p) for p in pages}
+            other = sorted({ln["page"] for ln in self.store.lines() if ln["page"] and ln["page"] not in ours})
+            if other:
+                raise SystemExit(f"{self.store.out} has lines from {len(other)} page(s) outside this split "
+                                 f"(e.g. {other[0]}); use a different --out")
         self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
         self._cache_lock = threading.Lock()
 
@@ -507,12 +604,27 @@ class App:
             if ln["page"]:
                 per_page[ln["page"]] = per_page.get(ln["page"], 0) + 1
         return {
-            "pages": [{"id": i, "name": p.name, "dir": p.parent.name, "lines": per_page.get(str(p), 0)}
+            "pages": [{"id": i, "name": p.name, "dir": p.parent.name, "lines": per_page.get(str(p), 0),
+                       "source": self.page_sources.get(p), "quota": self.quota.get(self.page_sources.get(p))}
                       for i, p in enumerate(self.pages)],
             "stats": self.store.stats(),
+            "progress": self.progress(lines),
             "source": self.source,
             "out": str(self.store.out),
         }
+
+    def progress(self, lines: list[dict] | None = None) -> dict | None:
+        if not self.page_sources:
+            return None
+        pages = [{"path": str(p), "source": s, "quota": self.quota[s]} for p, s in self.page_sources.items()]
+        return progress(self.store.lines() if lines is None else lines, pages)
+
+    def report(self) -> dict | None:
+        """Progress for a reply after a change; also printed to the terminal."""
+        p = self.progress()
+        if p:
+            print(progress_line(p), flush=True)
+        return p
 
     def page_lines(self, pid) -> list[dict]:
         path = str(self.page(pid))
@@ -602,16 +714,16 @@ def make_handler(app: App):
                     page = app.page(b.get("page"))
                     rec = app.store.save(page, app.image(b.get("page")), b["box"], b.get("text", ""),
                                          b.get("script", ""), b.get("source") or app.source)
-                    return self._json({"line": rec, "stats": app.store.stats()})
+                    return self._json({"line": rec, "stats": app.store.stats(), "progress": app.report()})
                 if u.path == "/api/update":
                     img = app.image(b["page"]) if b.get("box") is not None and b.get("page") is not None else None
                     rec = app.store.update(b["image"], text=b.get("text"), script=b.get("script"),
                                            source=b.get("source"), box=b.get("box") if img is not None else None,
                                            image=img)
-                    return self._json({"line": rec, "stats": app.store.stats()})
+                    return self._json({"line": rec, "stats": app.store.stats(), "progress": app.report()})
                 if u.path == "/api/delete":
                     app.store.delete(b["image"])
-                    return self._json({"ok": True, "stats": app.store.stats()})
+                    return self._json({"ok": True, "stats": app.store.stats(), "progress": app.report()})
                 return self._error(404, "not found")
             except KeyError as e:
                 return self._error(404, f"missing or unknown: {e}")
@@ -623,20 +735,38 @@ def make_handler(app: App):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--pages", type=Path, action="append", required=True,
+    ap.add_argument("--split", choices=sorted(SPLIT_OUT),
+                    help="label the pages of this split in data/real/splits.tsv (instead of --pages)")
+    ap.add_argument("--pages", type=Path, action="append",
                     help="folder of page images (jpg/jpeg/png); repeat for several folders")
-    ap.add_argument("--out", type=Path, default=ROOT / "data/test")
-    ap.add_argument("--source", choices=SOURCES, required=True, help="default source for saved lines")
+    ap.add_argument("--out", type=Path, help="default: data/test, or data/real/finetune_lines for --split finetune")
+    ap.add_argument("--source", choices=SOURCES, help="default source for saved lines (--pages mode)")
+    ap.add_argument("--quota-book", type=int, default=QUOTA["book"], help="--split: lines to type per book page")
+    ap.add_argument("--quota-newspaper", type=int, default=QUOTA["newspaper"],
+                    help="--split: lines to type per newspaper page")
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
 
-    pages = find_pages(args.pages)
-    if not pages:
-        raise SystemExit("no jpg/jpeg/png images in --pages")
-    app = App(pages, args.out, args.source)
+    if args.split:
+        if args.pages:
+            ap.error("give --split or --pages, not both")
+        listed = read_splits(SPLITS_FILE, args.split)
+        page_sources = {p.resolve(): s for p, s in listed}
+        pages = list(page_sources)
+        out = args.out or SPLIT_OUT[args.split]
+        app = App(pages, out, args.source or listed[0][1], page_sources,
+                  {"book": args.quota_book, "newspaper": args.quota_newspaper})
+    else:
+        if not args.pages or not args.source:
+            ap.error("--pages and --source are required without --split")
+        pages = find_pages(args.pages)
+        if not pages:
+            raise SystemExit("no jpg/jpeg/png images in --pages")
+        app = App(pages, args.out or ROOT / "data/test", args.source)
     httpd = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(app))
     print(f"{len(pages)} pages, writing to {app.store.out}")
-    print(f"open http://localhost:{args.port}  (Ctrl+C to stop)")
+    print(f"open http://localhost:{args.port}  (Ctrl+C to stop; everything is saved as you go)")
+    app.report()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

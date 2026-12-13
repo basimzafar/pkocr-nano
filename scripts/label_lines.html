@@ -15,6 +15,10 @@
   .bar { width:110px; height:8px; background:#e6e6e2; border-radius:4px; overflow:hidden; }
   .bar > i { display:block; height:100%; background:var(--accent); }
   .off { color:var(--warn); }
+  #prog { display:none; gap:8px; align-items:center; font-weight:600; }
+  #prog .bar { width:220px; height:10px; } #prog .bar > i { background:var(--ok); }
+  #progInfo { font-weight:normal; }
+  .pg .n.full { color:var(--ok); font-weight:700; }
   .muted { color:var(--muted); }
   #pages { grid-area:pages; overflow:auto; background:var(--panel); border-right:1px solid var(--line); }
   #pages input { width:calc(100% - 16px); margin:8px; padding:4px 6px; }
@@ -55,7 +59,9 @@
 <body>
 <div id="top">
   <h1>PKoCR line labeller</h1>
-  <div class="stat">Total <b id="sTotal">0</b>/<span id="sTarget">500</span><div class="bar"><i id="sBar" style="width:0"></i></div></div>
+  <div class="stat" id="prog" title="Lines typed against the per-page targets. Time left is estimated from your own pace; pauses over 10 minutes count as breaks.">
+    <span id="progDone"></span><div class="bar"><i id="progBar" style="width:0"></i></div><span id="progInfo"></span></div>
+  <div class="stat" id="oldTotal">Total <b id="sTotal">0</b>/<span id="sTarget">500</span><div class="bar"><i id="sBar" style="width:0"></i></div></div>
   <div class="stat" id="sScript"></div>
   <div class="stat" id="sSource"></div>
   <div class="stat muted" id="sOut"></div>
@@ -92,7 +98,7 @@
   </div>
   <div id="msg"></div>
   <div class="muted" style="font-size:12px">Rules: type exactly what is printed, in reading order; Urdu letters (ی ک ہ); diacritics and digits as printed;
-    no space before ۔ ، ؟. Can't read a word? Skip the line. Take only a few lines per page.</div>
+    no space before ۔ ، ؟. Can't read a word? Skip the line. <span id="perPageHint">Take only a few lines per page.</span></div>
   <h2>Saved lines on this page <span id="savedCount" class="muted"></span></h2>
   <div id="savedList"></div>
 </div>
@@ -101,7 +107,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const S = {
-  pages: [], stats: null, defaultSource: "newspaper",
+  pages: [], stats: null, defaultSource: "newspaper", progress: null,
   page: null, img: null, saved: [],
   proposals: [],          // [{box:[x0,y0,x1,y1]}]
   cur: -1,                // index into proposals, or -1
@@ -146,6 +152,17 @@ function renderStats() {
   $("sScript").innerHTML = part(st.script, T.script);
   $("sSource").innerHTML = part(st.source, T.source);
 }
+function dur(s) { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`; }
+function renderProgress() {
+  const p = S.progress; if (!p) return;
+  $("prog").style.display = "flex"; $("oldTotal").style.display = "none";
+  $("perPageHint").textContent = "Each page has a target (shown next to it on the left); spread lines over the whole page: headlines, body text, captions.";
+  $("progDone").textContent = `${p.done.toLocaleString()} / ${p.target.toLocaleString()} lines (${(100 * p.done / Math.max(1, p.target)).toFixed(1)}%)`;
+  $("progBar").style.width = Math.min(100, 100 * p.done / Math.max(1, p.target)) + "%";
+  const src = Object.keys(p.by_source).sort().map((k) => `${k} ${p.by_source[k].done}/${p.by_source[k].target}`).join(" · ");
+  const pace = p.sec_per_line ? `${Math.round(p.sec_per_line)} s/line · typing left ~${dur(p.left_s)}` : "time left: estimating (after 5 lines)";
+  $("progInfo").textContent = `${src} · pages finished ${p.pages_done}/${p.pages} · ${pace} · today ${p.today_lines} lines in ${dur(p.today_active_s)}`;
+}
 function renderPages() {
   const f = $("filter").value.toLowerCase(), warn = S.targets ? S.targets.warn_lines_per_page : 8;
   const list = $("pageList"); list.textContent = "";
@@ -157,8 +174,14 @@ function renderPages() {
     a.innerHTML = ""; a.textContent = p.name;
     const sub = document.createElement("div"); sub.className = "d"; sub.textContent = p.dir; a.appendChild(sub);
     const n = document.createElement("span");
-    n.className = "n" + (p.lines > warn ? " many" : p.lines ? " has" : "");
-    n.textContent = p.lines; n.title = p.lines > warn ? "Many lines from one page: the README asks for only a few per page" : "lines saved";
+    if (p.quota) {
+      n.className = "n" + (p.lines > p.quota ? " many" : p.lines >= p.quota ? " full" : p.lines ? " has" : "");
+      n.textContent = `${p.lines}/${p.quota}`;
+      n.title = p.lines > p.quota ? "Above this page's target: extra lines don't count toward the total" : `lines saved / target for this ${p.source} page`;
+    } else {
+      n.className = "n" + (p.lines > warn ? " many" : p.lines ? " has" : "");
+      n.textContent = p.lines; n.title = p.lines > warn ? "Many lines from one page: the README asks for only a few per page" : "lines saved";
+    }
     d.append(a, n);
     d.onclick = () => openPage(p.id);
     list.appendChild(d);
@@ -166,9 +189,9 @@ function renderPages() {
 }
 async function loadState() {
   const st = await api("/api/state");
-  S.pages = st.pages; S.stats = st.stats; S.defaultSource = st.source;
+  S.pages = st.pages; S.stats = st.stats; S.defaultSource = st.source; S.progress = st.progress;
   $("sOut").textContent = "-> " + st.out;
-  renderStats(); renderPages();
+  renderStats(); renderPages(); renderProgress();
 }
 
 // ------------------------------------------------------------------ page + viewer
@@ -176,7 +199,7 @@ async function openPage(id) {
   const p = S.pages.find((q) => q.id === id); if (!p) return;
   S.page = p; S.proposals = []; S.cur = -1; S.editing = null;
   renderPages();
-  $("source").value = localStorage.getItem("src:" + p.name) || S.defaultSource;
+  $("source").value = p.source || localStorage.getItem("src:" + p.name) || S.defaultSource;
   const img = new Image();
   img.src = "/api/image?page=" + id;
   await img.decode().catch(() => {});
@@ -194,9 +217,9 @@ async function refreshSaved() {
 }
 function updatePageInfo() {
   if (!S.page) return;
-  const n = S.saved.length, warn = S.targets ? S.targets.warn_lines_per_page : 8;
+  const n = S.saved.length, warn = S.page.quota || (S.targets ? S.targets.warn_lines_per_page : 8);
   const el = $("pageInfo");
-  el.textContent = `${S.page.name} (${S.img ? S.img.naturalWidth + "x" + S.img.naturalHeight : "?"}): ${n} line(s) saved, ${S.proposals.length} proposed`;
+  el.textContent = `${S.page.name} (${S.img ? S.img.naturalWidth + "x" + S.img.naturalHeight : "?"}): ${n}${S.page.quota ? " of " + S.page.quota : ""} line(s) saved, ${S.proposals.length} proposed`;
   el.className = n > warn ? "off" : "muted";
   if (n > warn) el.textContent += ` - more than ${warn} lines from one page; prefer other pages`;
 }
@@ -390,7 +413,7 @@ function editSaved(l) {
   renderSaved(); draw(); $("txt").focus();
 }
 function cancelEdit() {
-  S.editing = null; $("source").value = localStorage.getItem("src:" + S.page.name) || S.defaultSource;
+  S.editing = null; $("source").value = S.page.source || localStorage.getItem("src:" + S.page.name) || S.defaultSource;
   selectLine(S.proposals.length ? Math.max(0, S.cur) : -1);
 }
 $("txt").addEventListener("input", () => {
@@ -416,17 +439,18 @@ async function save() {
   try {
     if (S.editing) {
       const r = await api("/api/update", { ...body, image: S.editing.image, box: S.editing.box });
-      S.stats = r.stats; msg("Updated " + r.line.image, "ok"); S.editing = null;
+      S.stats = r.stats; S.progress = r.progress; renderProgress(); msg("Updated " + r.line.image, "ok"); S.editing = null;
       await refreshSaved(); renderStats(); selectLine(S.proposals.length ? Math.max(0, S.cur) : -1);
       return;
     }
     if (S.cur < 0) { msg("No line box selected.", "err"); return; }
     const r = await api("/api/save", { ...body, box: S.proposals[S.cur].box });
-    S.stats = r.stats; renderStats();
+    S.stats = r.stats; S.progress = r.progress; renderStats(); renderProgress();
     S.proposals.splice(S.cur, 1);
     await refreshSaved();
-    const warn = S.targets.warn_lines_per_page;
-    msg("Saved " + r.line.image + (S.saved.length > warn ? ` - ${S.saved.length} lines from this page now; consider moving on.` : ""), S.saved.length > warn ? "warn" : "ok");
+    const q = S.page.quota, warn = q || S.targets.warn_lines_per_page;
+    if (q && S.saved.length === q) msg(`Saved ${r.line.image} - this page has reached its target of ${q} lines: pick the next page.`, "ok");
+    else msg("Saved " + r.line.image + (S.saved.length > warn ? ` - ${S.saved.length} lines from this page now; ${q ? "extra lines don't count toward the total" : "consider moving on"}.` : ""), S.saved.length > warn ? "warn" : "ok");
     selectLine(Math.min(S.cur, S.proposals.length - 1));
   } catch (err) { msg(err.message, "err"); }
 }
@@ -434,7 +458,7 @@ async function del(l) {
   if (!confirm(`Delete ${l.image}?\nThe row is removed from labels.tsv and the PNG is deleted.`)) return;
   try {
     const r = await api("/api/delete", { image: l.image });
-    S.stats = r.stats; renderStats();
+    S.stats = r.stats; S.progress = r.progress; renderStats(); renderProgress();
     if (S.editing && S.editing.image === l.image) S.editing = null;
     await refreshSaved(); msg("Deleted " + l.image, "ok");
   } catch (err) { msg(err.message, "err"); }
@@ -471,6 +495,7 @@ $("filter").oninput = renderPages;
 window.addEventListener("resize", resize);
 resize();
 loadState().catch((e) => msg("Cannot reach the server: " + e.message, "err"));
+setInterval(() => api("/api/state").then((st) => { S.progress = st.progress; renderProgress(); }).catch(() => {}), 60000);
 </script>
 </body>
 </html>
