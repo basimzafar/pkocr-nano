@@ -191,7 +191,9 @@ class Trainer:
     def _load(self, path: Path) -> None:
         if not (self.run_dir / "provenance.json").exists():
             raise SystemExit(f"{self.run_dir} has no provenance.json: only runs started by this trainer can be resumed")
-        state = torch.load(path, map_location=self.device, weights_only=False)
+        # Load on the CPU: the saved random-number state must stay there. load_state_dict copies the
+        # weights and optimiser state to the GPU itself.
+        state = torch.load(path, map_location="cpu", weights_only=False)
         if state["charset"] != self.codec.chars:
             raise SystemExit("charset changed since this run started; start a new run")
         self.model.load_state_dict(state["model"])
