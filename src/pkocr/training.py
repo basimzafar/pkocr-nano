@@ -1,7 +1,14 @@
 """CRNN training loop: mixed precision, CTC, resumable checkpoints, provenance record.
 
 Provenance (PRD section 0): a run either starts from random initialisation with a logged
-seed, or resumes from its OWN last checkpoint. There is no option to load other weights.
+seed, resumes from its OWN last checkpoint, or is fine-tuned from a checkpoint of an earlier run
+of this project (`init_from`, which must have its provenance.json, so the chain leads back to
+random initialisation). There is no option to load weights from anywhere else.
+
+Real lines (`data.real`, e.g. UTRSet-Real from scripts/import_utrset.py) are mixed into training:
+each step's batch is all real with probability `fraction`, else all synthetic. Whole books
+(file-name prefix before the first "_") are held out for validation, and the best checkpoint is
+chosen on them; the real test split is never used here.
 """
 
 from __future__ import annotations
@@ -22,7 +29,7 @@ import torch.nn.functional as F
 import yaml
 
 from .codec import Codec, visual_to_text
-from .data import LineDataset, PackedImages, StepBatchSampler, collate, read_labels
+from .data import LineDataset, MixedBatchSampler, MixedDataset, PackedImages, StepBatchSampler, collate, read_labels
 from .metrics import ErrorCounts
 from .models.crnn import CRNN
 from .progress import Progress
@@ -132,22 +139,51 @@ class Trainer:
             del lines
             gc.collect()
 
+        self.real_train = self.real_val = None
+        real = cfg["data"].get("real")
+        if real:
+            real_lines = read_labels(ROOT / real["labels"])
+            book = lambda ln: ln.image.name.split("_")[0]  # noqa: E731
+            books = sorted({book(ln) for ln in real_lines})
+            val_books = set(books[::real["val_every"]])
+            self.real_train = LineDataset([ln for ln in real_lines if book(ln) not in val_books], self.codec)
+            self.real_val = LineDataset([ln for ln in real_lines if book(ln) in val_books], self.codec)
+            print(f"real lines: {len(self.real_train):,} train, {len(self.real_val):,} validation "
+                  f"({len(val_books)} of {len(books)} books held out)")
+
         self.model = build_model(cfg, self.codec).to(self.device)
         self.opt = torch.optim.AdamW(self.model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.amp)
         self.step = 0
         self.best_cer = float("inf")
+        self.init_from = None
 
         if resume:
             self._load(self.run_dir / "last.pt")
         else:
             if (self.run_dir / "last.pt").exists():
                 raise SystemExit(f"{self.run_dir} already has a checkpoint; use --resume or a new --run-dir")
+            if cfg.get("init_from"):
+                self._init_from(ROOT / cfg["init_from"])
             self.run_dir.mkdir(parents=True, exist_ok=True)
             self._write_provenance(labels)
 
         print(f"device={self.device} amp={self.amp} params={sum(p.numel() for p in self.model.parameters()):,} "
               f"train={len(self.train_set):,} val={len(self.val_set):,} step={self.step}")
+
+    def _init_from(self, path: Path) -> None:
+        """Start from the weights of an earlier run of this project (fresh optimiser and schedule)."""
+        prov = path.parent / "provenance.json"
+        if not prov.exists():
+            raise SystemExit(f"init_from {path}: no provenance.json beside it; only this project's own runs can be fine-tuned")
+        state = torch.load(path, map_location="cpu", weights_only=False)
+        if state["charset"] != self.codec.chars:
+            raise SystemExit(f"init_from {path}: different charset")
+        self.model.load_state_dict(state["model"])
+        parent = json.loads(prov.read_text(encoding="utf-8"))
+        self.init_from = {"checkpoint": str(path), "sha256": _sha256(path), "step": state["step"],
+                          "parent_run": parent.get("run_dir"), "parent_initialisation": parent.get("initialisation"),
+                          "parent_seed": parent.get("seed")}
 
     # --- provenance -------------------------------------------------------------------
     def _write_provenance(self, labels: Path) -> None:
@@ -156,7 +192,10 @@ class Trainer:
             "run_dir": str(self.run_dir),
             "started": time.strftime("%Y-%m-%d %H:%M:%S"),
             "git_commit": git_commit(),
-            "initialisation": "random",
+            "initialisation": "fine-tuned" if self.init_from else "random",
+            "init_from": self.init_from,
+            "real_labels": str(ROOT / self.cfg["data"]["real"]["labels"]) if self.cfg["data"].get("real") else None,
+            "real_labels_sha256": _sha256(ROOT / self.cfg["data"]["real"]["labels"]) if self.cfg["data"].get("real") else None,
             "seed": self.cfg["seed"],
             "pretrained_weights_loaded": None,
             "model": f"CRNN (src/pkocr/models/crnn.py), width_stride={self.model.width_stride}",
@@ -213,7 +252,16 @@ class Trainer:
         sampler = StepBatchSampler(widths, lengths, t["batch_size"], t["max_pixels"], self.cfg["seed"],
                                    start_step=self.step, curriculum=t.get("curriculum"),
                                    contiguous=t.get("contiguous_batches", False))
-        loader = torch.utils.data.DataLoader(self.train_set, batch_sampler=sampler, collate_fn=collate,
+        data = self.train_set
+        if self.real_train is not None:
+            print("measuring the real line images...", flush=True)
+            real_sampler = StepBatchSampler(self.real_train.widths(), self.real_train.label_lengths(), t["batch_size"],
+                                            t["max_pixels"], self.cfg["seed"] + 1, start_step=self.step, bucket_size=256)
+            f = self.cfg["data"]["real"]["fraction"]
+            sampler = MixedBatchSampler([sampler, real_sampler], [1 - f, f], [0, len(self.train_set)],
+                                        self.cfg["seed"], start_step=self.step)
+            data = MixedDataset([self.train_set, self.real_train])
+        loader = torch.utils.data.DataLoader(data, batch_sampler=sampler, collate_fn=collate,
                                              num_workers=t["num_workers"], pin_memory=self.device.type == "cuda",
                                              persistent_workers=t["num_workers"] > 0)
         try:
@@ -265,6 +313,16 @@ class Trainer:
                                limit=t.get("eval_limit"), num_workers=min(2, t["num_workers"]))
                 s = res["summary"]
                 msg = "  ".join(f"{k} {v['cer']:.2%}" for k, v in s.items() if k.startswith("script=") or k == "all")
+                key = s["all"]["cer"]
+                if self.real_val is not None:  # the best checkpoint is chosen on held-out real books
+                    res_real = evaluate(self.model, self.real_val, self.codec, self.device, amp=self.amp,
+                                        num_workers=min(2, t["num_workers"]))
+                    key = res_real["summary"]["all"]["cer"]
+                    msg = f"real {key:.2%}  |  synthetic: {msg}"
+                    if tb:
+                        tb.add_scalar("val_cer/real", key, self.step)
+                        tb.add_text("val/real_examples", "\n\n".join(
+                            f"REF: {r['reference']}  \nOUT: {r['prediction']}" for r in res_real["lines"][:8]), self.step)
                 progress.log(f"step {self.step:>7}  VAL CER  {msg}")
                 if tb:
                     for k, v in s.items():
@@ -272,8 +330,8 @@ class Trainer:
                         tb.add_scalar(f"val_wer/{k}", v["wer"], self.step)
                     tb.add_text("val/examples", "\n\n".join(
                         f"REF: {r['reference']}  \nOUT: {r['prediction']}" for r in res["lines"][:8]), self.step)
-                if s["all"]["cer"] < self.best_cer:
-                    self.best_cer = s["all"]["cer"]
+                if key < self.best_cer:
+                    self.best_cer = key
                     self._save("best.pt")
                 self._save("last.pt")
                 progress.evaluated(t_eval)

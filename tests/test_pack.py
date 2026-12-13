@@ -86,3 +86,24 @@ def test_contiguous_batches_deterministic_and_in_bucket():
         assert batch == b.batch(step)
         p = np.sort(pos[batch])
         assert len(batch) == 32 and np.all(np.diff(p) == 1)  # one contiguous run in width order
+
+
+def test_dark_background_is_inverted():
+    from pkocr.data import to_ink
+    light = np.full((48, 100), 230, np.uint8)
+    light[20:28, 10:90] = 20                      # dark text on light paper
+    assert np.allclose(to_ink(light), to_ink(255 - light))  # same ink map for light text on dark
+
+
+def test_mixed_sampler_offsets_and_share():
+    from pkocr.data import MixedBatchSampler
+    rng = np.random.default_rng(0)
+    a = StepBatchSampler(rng.integers(10, 400, 3000).astype(np.int32), rng.integers(1, 30, 3000), 16, 10**9, seed=1)
+    b = StepBatchSampler(rng.integers(10, 400, 500).astype(np.int32), rng.integers(1, 30, 500), 16, 10**9, seed=2)
+    m = MixedBatchSampler([a, b], [0.7, 0.3], [0, 3000], seed=5)
+    batches = [m.batch(s) for s in range(1000)]
+    real = [bt for bt in batches if bt[0] >= 3000]
+    assert all(all(i >= 3000 for i in bt) or all(i < 3000 for i in bt) for bt in batches)  # one part per batch
+    assert all(i < 3500 for bt in real for i in bt)
+    assert 0.25 < len(real) / 1000 < 0.35
+    assert MixedBatchSampler([a, b], [0.7, 0.3], [0, 3000], seed=5).batch(123) == batches[123]

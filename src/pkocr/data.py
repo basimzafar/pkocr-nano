@@ -72,6 +72,11 @@ def load_image(path: Path, height: int = HEIGHT) -> np.ndarray:
 
 
 def to_ink(img: np.ndarray, height: int = HEIGHT) -> np.ndarray:
+    """Resize to `height` and map to ink (1 = ink, 0 = paper). Light text on a dark background (the
+    median pixel is dark) is inverted first, so the model always sees dark-on-light. Synthetic lines
+    are all dark-on-light and unaffected; real ones (white headlines on dark bands) need it."""
+    if np.median(img) < 128:
+        img = 255 - img
     h, w = img.shape
     if h != height:
         new_w = max(STRIDE, round(w * height / h))
@@ -208,6 +213,60 @@ class LineDataset(torch.utils.data.Dataset):
         state = self.__dict__.copy()
         state["_fd"], state["_fd_pid"] = None, None
         return state
+
+
+class MixedDataset(torch.utils.data.Dataset):
+    """Several LineDatasets end to end: index i < len(parts[0]) is parts[0][i], and so on.
+    Batches from MixedBatchSampler come from one part, so packed batches stay one disk read."""
+
+    def __init__(self, parts: list[LineDataset]):
+        self.parts = parts
+        self.starts = np.cumsum([0] + [len(p) for p in parts])
+
+    def __len__(self) -> int:
+        return int(self.starts[-1])
+
+    def _locate(self, i: int) -> tuple[int, int]:
+        k = int(np.searchsorted(self.starts, i, side="right")) - 1
+        return k, i - int(self.starts[k])
+
+    def __getitem__(self, i: int):
+        return self.__getitems__([i])[0]
+
+    def __getitems__(self, indices: list[int]) -> list:
+        groups: dict[int, list[tuple[int, int]]] = {}
+        for pos, i in enumerate(indices):
+            k, j = self._locate(int(i))
+            groups.setdefault(k, []).append((pos, j))
+        out = [None] * len(indices)
+        for k, items in groups.items():
+            got = self.parts[k].__getitems__([j for _, j in items])
+            for (pos, _), (img, target, _) in zip(items, got):
+                out[pos] = (img, target, int(indices[pos]))
+        return out
+
+
+class MixedBatchSampler(torch.utils.data.Sampler):
+    """Each step draws its whole batch from one part of a MixedDataset: part k with probability
+    fractions[k], decided by (seed, step) so a resumed run continues the same sequence."""
+
+    def __init__(self, samplers: list["StepBatchSampler"], fractions: list[float], starts: list[int], seed: int,
+                 start_step: int = 0):
+        self.samplers, self.starts, self.seed, self.start_step = samplers, starts, seed, start_step
+        self.p = np.asarray(fractions, dtype=np.float64) / np.sum(fractions)
+
+    def batch(self, step: int) -> list[int]:
+        k = int(np.random.default_rng([self.seed, 7919, step]).choice(len(self.samplers), p=self.p))
+        return [self.starts[k] + i for i in self.samplers[k].batch(step)]
+
+    def pixels_between(self, start: int, end: int) -> float:
+        return float(sum(p * s.pixels_between(start, end) for p, s in zip(self.p, self.samplers)))
+
+    def __iter__(self):
+        step = self.start_step
+        while True:
+            yield self.batch(step)
+            step += 1
 
 
 def collate(batch):

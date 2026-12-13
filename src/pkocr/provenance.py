@@ -36,16 +36,22 @@ def write_entry(run_dir: Path) -> Path:
         f"| Git commit | `{p['git_commit']}` |",
         f"| Config file | `{run_dir / 'config.yaml'}` |",
         f"| Model / architecture | {p['model']}, {p['parameters']:,} parameters |",
-        f"| Initialisation | **Random**, seed = `{p['seed']}` |",
+        (f"| Initialisation | **Fine-tuned** from `{p['init_from']['checkpoint']}` (step {p['init_from']['step']:,}, "
+         f"sha256 `{p['init_from']['sha256'][:16]}…`), itself initialised **{p['init_from']['parent_initialisation']}** "
+         f"(seed `{p['init_from']['parent_seed']}`); this run's seed = `{p['seed']}` |"
+         if p.get("init_from") else f"| Initialisation | **Random**, seed = `{p['seed']}` |"),
         "| Pretrained weights loaded | **None** |",
         f"| Training data | `{p['train_labels']}` (sha256 `{p['train_labels_sha256'][:16]}…`), "
         f"synthetic, {data.get('count', '?'):,} lines, generator commit `{data.get('git_commit', '?')}`; {corpora} |"
         if isinstance(data.get("count"), int) else
         f"| Training data | `{p['train_labels']}` (sha256 `{p['train_labels_sha256'][:16]}…`) |",
+        *([f"| Real training data | `{p['real_labels']}` (sha256 `{p['real_labels_sha256'][:16]}…`) |"]
+          if p.get("real_labels") else []),
         f"| Hardware | {p['gpu']} |",
         f"| Training time | {last['step']:,} steps |",
         f"| Final checkpoint | `{best.name}` sha256 `{_sha256(best) if best.exists() else 'n/a'}` |",
-        f"| Test-set result | validation (synthetic) CER {last['best_cer']:.2%}; real test set: run scripts/evaluate.py |",
+        f"| Test-set result | best validation CER {last['best_cer']:.2%} ({'held-out real books' if p.get('real_labels') else 'synthetic'}); "
+        "real test set: run scripts/evaluate.py |",
         "| Status | VALID / ABANDONED / INVALID (reason) |",
         "| Notes | |",
         "",

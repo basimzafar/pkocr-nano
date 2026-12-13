@@ -1,0 +1,45 @@
+# Fine-tune crnn_v2_001 (best.pt, step 68,000) on real printed Urdu lines from UTRSet-Real.
+# - Starts from our own checkpoint (provenance chain: crnn_v2_001 -> random init, seed 2).
+# - Each step is a batch of real lines (50%) or synthetic synth_v2 lines (50%), so the model learns
+#   real print without forgetting English, mixed lines and fonts that UTRSet doesn't have.
+# - Every 10th UTRSet training book (about 10 of 108) is held out; the best checkpoint is chosen on
+#   those. The UTRSet test split (scripts/import_utrset.py) is only used afterwards, with evaluate.py.
+# - Lower learning rate than training from scratch, short warm-up, 6,000 steps (~30 min on the 3060).
+# Don't edit a config that a logged run already used: copy it to a new version instead.
+
+seed: 3
+init_from: runs/crnn_v2_001/best.pt
+
+data:
+  charset: configs/charset.txt
+  train_labels: data/synthetic/v2/labels.tsv
+  packed: data/synthetic/v2/packed
+  val_count: 5000
+  real:
+    labels: data/external/utrset_real/UTRSet-Real/train/labels.tsv   # made by scripts/import_utrset.py
+    fraction: 0.5          # share of steps that train on real lines
+    val_every: 10          # hold out every 10th book (sorted by id) for validation
+
+model:
+  channels: [64, 128, 256, 256, 512, 512]
+  lstm_hidden: 256
+  lstm_layers: 2
+  dropout: 0.2
+  width_stride: 2
+
+train:
+  batch_size: 64
+  max_pixels: 2000000
+  lr: 0.0003
+  min_lr: 0.00001
+  weight_decay: 0.0001
+  warmup_steps: 300
+  total_steps: 6000
+  grad_clip: 5.0
+  amp: true
+  num_workers: 5
+  contiguous_batches: true
+  log_every: 100
+  eval_every: 500
+  eval_limit: 2000         # synthetic validation lines per check (the real held-out books are all used)
+  save_every: 500
