@@ -26,3 +26,6 @@ data/fonts/*
 data/corpus/*
 !data/corpus/README.md
 preview*.png
+
+# WSL swap file (set in %USERPROFILE%\.wslconfig); up to 8 GB, in use while WSL runs
+wsl_swap/
