@@ -6,7 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from pkocr.pagelines import find_lines
+from pkocr.pagelines import book_line_images, find_lines
 from pkocr.progress import Bar
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,3 +51,22 @@ def test_bar_status():
     b.update(50)
     s = b.status()
     assert "50/200 lines" in s and "25.0%" in s
+
+
+def test_book_photo_lines_are_straightened_per_column():
+    page = cv2.copyMakeBorder(two_column_page(), 60, 60, 60, 60, cv2.BORDER_CONSTANT, value=235)
+    h, w = page.shape
+    # bend the page (lines sag up to 6 px in the middle) and tilt it 2 degrees, like a phone photo
+    xs = np.arange(w, dtype=np.float32)
+    map_y = np.arange(h, dtype=np.float32)[:, None] - 6 * np.sin(np.pi * xs / w)[None, :]
+    page = cv2.remap(page, np.broadcast_to(xs, (h, w)).astype(np.float32), map_y.astype(np.float32),
+                     cv2.INTER_LINEAR, borderValue=235)
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), 2.0, 1.0)
+    page = cv2.warpAffine(page, m, (w, h), borderValue=235)
+    lines = book_line_images(page)
+    assert 22 <= len(lines) <= 26                                   # 12 lines in each of 2 columns
+    for img, (x0, y0, x1, y1) in lines:
+        assert x1 - x0 < 450                                        # never spans both columns
+        assert 15 <= img.shape[0] <= 40                             # a single line high
+        ink_rows = np.flatnonzero((img < 128).mean(1) > 0.05)
+        assert ink_rows[-1] - ink_rows[0] <= 26                     # straight: ink stays in one band

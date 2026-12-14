@@ -9,6 +9,9 @@ XY-cut splits the page into text blocks at (nearly) blank gaps: column gaps wide
 and blank bands between paragraphs. Each block is then split into lines with the projection-profile
 splitter of the labelling tool (scripts/label_lines.py: split_lines), which copes with Nastaliq
 lines that touch. Lines of unusual height or shape are dropped.
+
+Book photos (curved, tilted phone pictures) use book_line_images instead: it follows each line's
+curve and returns straightened line images.
 """
 
 from __future__ import annotations
@@ -146,3 +149,196 @@ def find_lines(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
         boxes.append((x0, y0, x1, y1))  # split_lines has already padded them
     boxes.sort(key=lambda b: (b[1], -b[2]))
     return boxes
+
+
+# ----------------------------------------------------------------------------- book photos
+
+def _smooth(v: np.ndarray, sigma: float) -> np.ndarray:
+    k = max(3, int(sigma * 6) | 1)
+    return cv2.GaussianBlur(v.astype(np.float32).reshape(1, -1), (k, 1), sigma).ravel()
+
+
+def _peaks(v: np.ndarray, min_dist: int, floor: float) -> np.ndarray:
+    """Local maxima above `floor`, at least `min_dist` apart (highest first wins)."""
+    cand = np.flatnonzero((v[1:-1] >= v[:-2]) & (v[1:-1] > v[2:]) & (v[1:-1] > floor)) + 1
+    taken: list[int] = []
+    for i in cand[np.argsort(-v[cand])]:
+        if all(abs(i - j) >= min_dist for j in taken):
+            taken.append(int(i))
+    return np.array(sorted(taken), dtype=int)
+
+
+def _rotate(img: np.ndarray, angle: float, border: int) -> np.ndarray:
+    h, w = img.shape
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+    return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_LINEAR, borderValue=border)
+
+
+def _skew(ink: np.ndarray) -> float:
+    """Angle (degrees) that makes text rows sharpest: max variance of the row profile."""
+    small = cv2.resize(ink.astype(np.uint8) * 255, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    best, best_a = -1.0, 0.0
+    for a in np.arange(-6, 6.01, 0.25):
+        v = _rotate(small, a, 0).sum(1, dtype=np.float64)
+        s = float(np.var(np.diff(v)))
+        if s > best:
+            best, best_a = s, float(a)
+    return best_a
+
+
+def _columns(ink: np.ndarray, lh: float) -> list[tuple[int, int]]:
+    """Column x-ranges. First split at empty vertical bands (page edges, wide gutters), then at clear
+    valleys of the ink profile: on a slightly curved photo a narrow column gap still catches some ink,
+    so it shows as a dip (under 45% of the column's ink level) rather than an empty band."""
+    prof = _smooth(ink.sum(0), lh / 2)
+    if prof.max() <= 0:
+        return []
+    on = prof > 0.02 * prof.max()
+    segs, i, w = [], 0, len(prof)
+    while i < w:
+        if on[i]:
+            j = i
+            while j < w and (on[j] or (j + int(0.5 * lh) < w and on[j:j + int(0.5 * lh) + 1].any())):
+                j += 1
+            segs.append((i, j))
+            i = j
+        else:
+            i += 1
+    wide = prof
+    out = []
+    while segs:
+        a, b = segs.pop()
+        if b - a < 8 * lh:
+            continue
+        lo, hi = a + int(8 * lh), b - int(8 * lh)
+        level = float(np.median(wide[a:b]))
+        if hi > lo:
+            k = lo + int(np.argmin(wide[lo:hi]))
+            left, right = wide[a:k].mean(), wide[k:b].mean()
+            if wide[k] < 0.45 * level and min(left, right) > 2 * wide[k]:
+                segs += [(a, k), (k, b)]
+                continue
+        out.append((a, b))
+    return sorted(out)
+
+
+def _tracks(ink: np.ndarray, lh: float):
+    """Text-line centre curves in a column: list of (poly coeffs, x_start, x_end), plus line spacing."""
+    h, w = ink.shape
+    prof = _smooth(ink.sum(1), lh / 3)
+    prof = prof - prof.mean()
+    ac = np.correlate(prof, prof, "full")[h - 1:]
+    lo, hi = int(1.3 * lh), min(int(6 * lh), h - 1)
+    if hi <= lo + 2:
+        return [], 0.0
+    spacing = float(lo + np.argmax(ac[lo:hi]))
+    sw = max(int(4 * lh), 24)
+    centres, peaks = [], []
+    for x in range(0, max(1, w - sw // 2), sw // 2):
+        sl = ink[:, x:x + sw].sum(1)
+        if sl.sum() < sw * lh * 0.3:
+            centres.append(x + sw / 2), peaks.append(np.array([], int))
+            continue
+        v = _smooth(sl, spacing / 6)
+        centres.append(x + sw / 2)
+        peaks.append(_peaks(v, int(0.6 * spacing), 0.2 * np.percentile(v, 95)))
+    # Greedy linking, left to right. Each track: list of (x, y).
+    tracks: list[list[tuple[float, float]]] = []
+    open_: list[list[tuple[float, float]]] = []
+    for cx, pk in zip(centres, peaks):
+        used, nxt = set(), []
+        for t in open_:
+            if len(t) >= 2:
+                (xa, ya), (xb, yb) = t[-2], t[-1]
+                pred = yb + (yb - ya) / max(xb - xa, 1) * (cx - xb)
+            else:
+                pred = t[-1][1]
+            if len(pk):
+                d = np.abs(pk - pred)
+                d[list(used)] = 1e9
+                k = int(np.argmin(d))
+                if d[k] < 0.35 * spacing:
+                    used.add(k)
+                    t.append((cx, float(pk[k])))
+                    nxt.append(t)
+                    continue
+            tracks.append(t)  # track ends
+        for k, y in enumerate(pk):
+            if k not in used:
+                nxt.append([(cx, float(y))])
+        open_ = nxt
+    tracks += open_
+    out = []
+    for t in tracks:
+        if len(t) < 3:
+            continue
+        x = np.array([p[0] for p in t]); y = np.array([p[1] for p in t])
+        deg = 2 if len(t) >= 6 else 1
+        out.append((np.polyfit(x, y, deg), float(x.min() - sw / 2), float(x.max() + sw / 2)))
+    return out, spacing
+
+
+def book_line_images(gray: np.ndarray) -> list[tuple[np.ndarray, tuple[int, int, int, int]]]:
+    """Straightened line images of a book photo: [(image, (x0, y0, x1, y1) in deskewed page coords)].
+
+    Deskew the page (angle with the sharpest row profile), split columns at empty bands or clear ink
+    valleys, follow each text line's centre across its column (row-profile peaks in narrow slices,
+    linked left to right, fitted with a quadratic), give every ink component to its nearest line,
+    and cut the line out along its curve with the other lines' ink blanked.
+    """
+    h, w = gray.shape
+    k = max(15, (min(h, w) // 25) | 1)
+    bg = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+    flat = cv2.divide(gray, bg, scale=255)
+    ink, lh = clean_ink(gray)
+    if lh is None:
+        return []
+    angle = _skew(ink)
+    ink = _rotate(ink.astype(np.uint8), angle, 0) > 0
+    flat = _rotate(flat, angle, 255)
+    out = []
+    for cx0, cx1 in _columns(ink, lh):
+        col = ink[:, cx0:cx1]
+        tracks, spacing = _tracks(col, lh)
+        if not tracks:
+            continue
+        n, lab, stats, cents = cv2.connectedComponentsWithStats(col.astype(np.uint8), connectivity=8)
+        # Assign every component to the nearest line curve (by its centre).
+        owner = np.full(n, -1)
+        for c in range(1, n):
+            cx, cy = cents[c]
+            best, bd = -1, 0.55 * spacing
+            for ti, (p, xa, xb) in enumerate(tracks):
+                if not xa - lh <= cx <= xb + lh:
+                    continue
+                d = abs(cy - np.polyval(p, cx))
+                if d < bd:
+                    best, bd = ti, d
+            owner[c] = best
+        for ti, (p, xa, xb) in enumerate(tracks):
+            members = np.flatnonzero(owner == ti)
+            if len(members) == 0:
+                continue
+            mask = np.isin(lab, members)
+            ys, xs = np.nonzero(mask)
+            xa, xb = int(xs.min()), int(xs.max()) + 1
+            if xb - xa < 5 * lh:
+                continue
+            dy = ys - np.polyval(p, xs)
+            top = int(np.floor(np.percentile(dy, 0.5))) - int(0.2 * lh)
+            bot = int(np.ceil(np.percentile(dy, 99.5))) + int(0.2 * lh)
+            if not 0.8 * lh <= bot - top <= 2.2 * spacing:
+                continue
+            mask = cv2.dilate(mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+            src = np.where(mask, flat[:, cx0:cx1], 255).astype(np.uint8)
+            pad = int(0.3 * lh)
+            xr = np.arange(max(0, xa - pad), min(col.shape[1], xb + pad), dtype=np.float32)
+            yc = np.polyval(p, xr).astype(np.float32)
+            rr = np.arange(top, bot, dtype=np.float32)
+            map_x = np.broadcast_to(xr, (len(rr), len(xr))).astype(np.float32)
+            map_y = (yc[None, :] + rr[:, None]).astype(np.float32)
+            img = cv2.remap(src, map_x, map_y, cv2.INTER_LINEAR, borderValue=255)
+            yb = np.polyval(p, [xa, xb])
+            out.append((img, (cx0 + xa, int(min(yb) + top), cx0 + xb, int(max(yb) + bot))))
+    out.sort(key=lambda t: (t[1][1], -t[1][2]))
+    return out

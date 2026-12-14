@@ -2,7 +2,8 @@
 
     python scripts/self_train.py --pages-root /mnt/e/forcoding/ocr_training/PKoCR_Nano-1.0/data/real
 
-Stage 1/4  find the text lines on the "finetune" pages of data/real/splits.tsv (never the "test" pages)
+Stage 1/4  find the text lines on the "finetune" pages of data/real/splits.tsv (never the "test" pages);
+           book photos are deskewed and each curved line is straightened
 Stage 2/4  read every line with the current model; keep only lines it reads with high confidence.
            The confidence cut-off is set on held-out UTRSet-Real books (real lines with known text,
            not trained on): the lowest cut-off at which the kept held-out lines have at most
@@ -34,7 +35,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from pkocr.codec import Codec, has_arabic, visual_to_text  # noqa: E402
 from pkocr.data import STRIDE, load_image, read_labels  # noqa: E402
 from pkocr.metrics import ErrorCounts  # noqa: E402
-from pkocr.pagelines import find_lines  # noqa: E402
+from pkocr.pagelines import book_line_images, find_lines  # noqa: E402
 from pkocr.progress import Bar, duration  # noqa: E402
 from pkocr.provenance import write_entry  # noqa: E402
 from pkocr.textnorm import normalize  # noqa: E402
@@ -73,10 +74,14 @@ def find_all_lines(pages_root: Path, splits: Path, out: Path) -> None:
         if gray is None:
             print(f"\n  skipped unreadable page {page}")
             continue
-        for n, (x0, y0, x1, y1) in enumerate((tuple(int(v) for v in b) for b in find_lines(gray)), 1):
+        if source == "book":  # phone photos: follow each curved line and straighten it
+            lines = book_line_images(gray)
+        else:  # flat newspaper scans: plain boxes
+            lines = [(gray[y0:y1, x0:x1], (x0, y0, x1, y1)) for x0, y0, x1, y1 in find_lines(gray)]
+        for n, (img, box) in enumerate(lines, 1):
             rel = f"lines/{page.stem}_l{n:03d}.png"
-            cv2.imwrite(str(out / rel), gray[y0:y1, x0:x1])
-            found.append({"image": rel, "page": str(page), "source": source, "box": [x0, y0, x1, y1]})
+            cv2.imwrite(str(out / rel), img)
+            found.append({"image": rel, "page": str(page), "source": source, "box": [int(v) for v in box]})
         bar.update(k, f"{len(found):,} lines")
     (out / "found.jsonl").write_text("".join(json.dumps(f) + "\n" for f in found), encoding="utf-8")
     bar.finish(f"{len(found):,} lines on {len(pages)} pages -> {out / 'lines'}")
