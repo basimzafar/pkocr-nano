@@ -45,8 +45,11 @@ def write_entry(run_dir: Path) -> Path:
         f"synthetic, {data.get('count', '?'):,} lines, generator commit `{data.get('git_commit', '?')}`; {corpora} |"
         if isinstance(data.get("count"), int) else
         f"| Training data | `{p['train_labels']}` (sha256 `{p['train_labels_sha256'][:16]}…`) |",
-        *([f"| Real training data | `{p['real_labels']}` (sha256 `{p['real_labels_sha256'][:16]}…`) |"]
-          if p.get("real_labels") else []),
+        *([f"| Real training data | " + "; ".join(
+            f"`{a}` (sha256 `{b[:16]}…`)" for a, b in zip(
+                p["real_labels"] if isinstance(p["real_labels"], list) else [p["real_labels"]],
+                p["real_labels_sha256"] if isinstance(p["real_labels_sha256"], list) else [p["real_labels_sha256"]]))
+           + " |"] if p.get("real_labels") else []),
         f"| Hardware | {p['gpu']} |",
         f"| Training time | {last['step']:,} steps |",
         f"| Final checkpoint | `{best.name}` sha256 `{_sha256(best) if best.exists() else 'n/a'}` |",

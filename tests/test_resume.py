@@ -65,7 +65,7 @@ def test_fine_tune_from_own_run_mixes_real_lines(tmp_path, monkeypatch):
     best = torch.load(tmp_path / "base" / "best.pt", map_location="cpu", weights_only=False)
     for k, v in tuned.model.state_dict().items():
         assert torch.equal(v, best["model"][k])  # starts from the earlier run's weights
-    assert len(tuned.real_val) == 12 and len(tuned.real_train) == 48  # every 5th "book" held out
+    assert len(tuned.real_val) == 12 and len(tuned.real_sets[0][0]) == 48  # every 5th "book" held out
     tuned.fit()
     prov = json.loads((tmp_path / "ft" / "provenance.json").read_text(encoding="utf-8"))
     assert prov["initialisation"] == "fine-tuned" and prov["init_from"]["parent_initialisation"] == "random"

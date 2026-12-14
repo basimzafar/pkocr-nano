@@ -35,3 +35,6 @@ wsl_swap/
 
 # Third-party datasets (licensed separately; not redistributed)
 data/external/
+
+# Self-training lines labelled by the model (scripts/self_train.py)
+data/pseudo/

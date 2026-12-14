@@ -85,3 +85,47 @@ class Progress:
         import shutil
         sys.stdout.write("\r\x1b[K" + text[: shutil.get_terminal_size((120, 24)).columns - 1])
         sys.stdout.flush()
+
+
+class Bar:
+    """Live progress for a counted job (pages, lines, batches): done/total, rate, time left, finish.
+
+    Redrawn about once a second on a terminal; otherwise one line every `plain_every` seconds.
+    """
+
+    def __init__(self, title: str, total: int, unit: str, plain_every: float = 30.0):
+        self.title, self.total, self.unit, self.plain_every = title, max(1, total), unit, plain_every
+        self.live = sys.stdout.isatty()
+        self.started = self.last = time.time()
+        self.done, self.extra = 0, ""
+
+    def update(self, done: int, extra: str = "") -> None:
+        self.done, self.extra = done, extra
+        now = time.time()
+        if now - self.last >= (1 if self.live else self.plain_every):
+            self.last = now
+            self._show(self.status())
+
+    def status(self) -> str:
+        el = time.time() - self.started
+        pct = self.done / self.total
+        if self.done and el > 2:
+            left = el / self.done * (self.total - self.done)
+            eta = f"left ~{duration(left)}  finish ~{time.strftime('%H:%M', time.localtime(time.time() + left))}"
+        else:
+            eta = "left: estimating..."
+        extra = f"  {self.extra}" if self.extra else ""
+        return f"{self.title}: {pct:6.1%}  {self.done:,}/{self.total:,} {self.unit}{extra}  elapsed {duration(el)}  {eta}"
+
+    def finish(self, text: str) -> None:
+        if self.live:
+            sys.stdout.write("\r\x1b[K")
+        print(f"{self.title}: done in {duration(time.time() - self.started)}. {text}", flush=True)
+
+    def _show(self, text: str) -> None:
+        if self.live:
+            import shutil
+            sys.stdout.write("\r\x1b[K" + text[: shutil.get_terminal_size((120, 24)).columns - 1])
+            sys.stdout.flush()
+        else:
+            print(text, flush=True)

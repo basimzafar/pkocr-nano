@@ -69,6 +69,11 @@ def lr_at(step: int, cfg: dict) -> float:
     return t["min_lr"] + 0.5 * (t["lr"] - t["min_lr"]) * (1 + math.cos(math.pi * progress))
 
 
+def real_sets(cfg: dict) -> list[dict]:
+    real = cfg["data"].get("real") or []
+    return [real] if isinstance(real, dict) else list(real)
+
+
 def ctc_loss(model: CRNN, logits: torch.Tensor, widths: torch.Tensor, targets: torch.Tensor,
              target_lengths: torch.Tensor) -> torch.Tensor:
     log_probs = F.log_softmax(logits.float(), dim=-1)
@@ -78,7 +83,7 @@ def ctc_loss(model: CRNN, logits: torch.Tensor, widths: torch.Tensor, targets: t
 
 @torch.no_grad()
 def evaluate(model: CRNN, dataset: LineDataset, codec: Codec, device: torch.device, batch_size: int = 64,
-             amp: bool = True, num_workers: int = 2, limit: int | None = None) -> dict:
+             amp: bool = True, num_workers: int = 2, limit: int | None = None, on_batch=None) -> dict:
     """Greedy-decode a dataset. Returns per-subset CER/WER (reading order) and per-line predictions."""
     model.eval()
     n = len(dataset) if limit is None else min(limit, len(dataset))
@@ -93,7 +98,9 @@ def evaluate(model: CRNN, dataset: LineDataset, codec: Codec, device: torch.devi
     groups: dict[str, ErrorCounts] = {"all": ErrorCounts(), "all_order_adjusted": ErrorCounts(),
                                       "visual_order": ErrorCounts()}
     records = []
-    for x, widths, _, _, idx in loader:
+    for b, (x, widths, _, _, idx) in enumerate(loader, 1):
+        if on_batch:
+            on_batch(b, len(loader))
         with torch.autocast(device.type, dtype=torch.float16, enabled=amp and device.type == "cuda"):
             logits = model(x.to(device, non_blocking=True))
         best = logits.argmax(-1).cpu().numpy()  # (T, N)
@@ -139,17 +146,23 @@ class Trainer:
             del lines
             gc.collect()
 
-        self.real_train = self.real_val = None
-        real = cfg["data"].get("real")
-        if real:
+        # data.real: one real line set or a list of them, each {labels, fraction, val_every}.
+        # val_every N > 0 holds out every Nth book for validation; 0 holds out nothing.
+        self.real_sets: list[tuple[LineDataset, float]] = []
+        self.real_val = None
+        val_lines = []
+        for real in real_sets(cfg):
             real_lines = read_labels(ROOT / real["labels"])
             book = lambda ln: ln.image.name.split("_")[0]  # noqa: E731
             books = sorted({book(ln) for ln in real_lines})
-            val_books = set(books[::real["val_every"]])
-            self.real_train = LineDataset([ln for ln in real_lines if book(ln) not in val_books], self.codec)
-            self.real_val = LineDataset([ln for ln in real_lines if book(ln) in val_books], self.codec)
-            print(f"real lines: {len(self.real_train):,} train, {len(self.real_val):,} validation "
-                  f"({len(val_books)} of {len(books)} books held out)")
+            val_books = set(books[::real["val_every"]]) if real.get("val_every") else set()
+            self.real_sets.append((LineDataset([ln for ln in real_lines if book(ln) not in val_books], self.codec),
+                                   real["fraction"]))
+            val_lines += [ln for ln in real_lines if book(ln) in val_books]
+            print(f"real lines {real['labels']}: {len(self.real_sets[-1][0]):,} train, "
+                  f"{len(real_lines) - len(self.real_sets[-1][0]):,} validation ({len(val_books)} of {len(books)} books held out)")
+        if val_lines:
+            self.real_val = LineDataset(val_lines, self.codec)
 
         self.model = build_model(cfg, self.codec).to(self.device)
         self.opt = torch.optim.AdamW(self.model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])
@@ -194,8 +207,8 @@ class Trainer:
             "git_commit": git_commit(),
             "initialisation": "fine-tuned" if self.init_from else "random",
             "init_from": self.init_from,
-            "real_labels": str(ROOT / self.cfg["data"]["real"]["labels"]) if self.cfg["data"].get("real") else None,
-            "real_labels_sha256": _sha256(ROOT / self.cfg["data"]["real"]["labels"]) if self.cfg["data"].get("real") else None,
+            "real_labels": [str(ROOT / r["labels"]) for r in real_sets(self.cfg)] or None,
+            "real_labels_sha256": [_sha256(ROOT / r["labels"]) for r in real_sets(self.cfg)] or None,
             "seed": self.cfg["seed"],
             "pretrained_weights_loaded": None,
             "model": f"CRNN (src/pkocr/models/crnn.py), width_stride={self.model.width_stride}",
@@ -253,14 +266,19 @@ class Trainer:
                                    start_step=self.step, curriculum=t.get("curriculum"),
                                    contiguous=t.get("contiguous_batches", False))
         data = self.train_set
-        if self.real_train is not None:
+        if self.real_sets:
             print("measuring the real line images...", flush=True)
-            real_sampler = StepBatchSampler(self.real_train.widths(), self.real_train.label_lengths(), t["batch_size"],
-                                            t["max_pixels"], self.cfg["seed"] + 1, start_step=self.step, bucket_size=256)
-            f = self.cfg["data"]["real"]["fraction"]
-            sampler = MixedBatchSampler([sampler, real_sampler], [1 - f, f], [0, len(self.train_set)],
-                                        self.cfg["seed"], start_step=self.step)
-            data = MixedDataset([self.train_set, self.real_train])
+            samplers, fractions, parts = [sampler], [1 - sum(f for _, f in self.real_sets)], [self.train_set]
+            for k, (ds, f) in enumerate(self.real_sets, 1):
+                samplers.append(StepBatchSampler(ds.widths(), ds.label_lengths(), t["batch_size"], t["max_pixels"],
+                                                 self.cfg["seed"] + k, start_step=self.step, bucket_size=256))
+                fractions.append(f)
+                parts.append(ds)
+            if fractions[0] < 0:
+                raise SystemExit("data.real fractions add up to more than 1")
+            data = MixedDataset(parts)
+            sampler = MixedBatchSampler(samplers, fractions, data.starts[:-1].tolist(), self.cfg["seed"],
+                                        start_step=self.step)
         loader = torch.utils.data.DataLoader(data, batch_sampler=sampler, collate_fn=collate,
                                              num_workers=t["num_workers"], pin_memory=self.device.type == "cuda",
                                              persistent_workers=t["num_workers"] > 0)
