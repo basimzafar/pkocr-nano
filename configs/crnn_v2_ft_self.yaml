@@ -1,7 +1,8 @@
 # Self-training: fine-tune crnn_v2_ft_utr_001 (best.pt) on our own practice pages, labelled by that
 # model where it is confident (scripts/self_train.py makes data/pseudo/v1/labels.tsv; no typing).
 # - Starts from our own checkpoint (chain: crnn_v2_ft_utr_001 -> crnn_v2_001 -> random init).
-# - Each step's batch: synthetic 40%, UTRSet-Real 35%, our pages 25%.
+# - Each step's batch: synthetic 45%, UTRSet-Real 35%, our pages 20% (~5k kept lines: a smaller share
+#   keeps the model from memorising its own readings).
 # - The best checkpoint is chosen on the held-out UTRSet-Real books (our pages have no typed text).
 #   The UTRSet-Real test split and our "test" pages are never used for training.
 # Don't edit a config that a logged run already used: copy it to a new version instead.
@@ -19,7 +20,7 @@ data:
       fraction: 0.35
       val_every: 10        # same held-out books as crnn_v2_ft_utr_001
     - labels: data/pseudo/v1/labels.tsv
-      fraction: 0.25
+      fraction: 0.2
       val_every: 0         # no typed text: nothing to validate against
 
 model:

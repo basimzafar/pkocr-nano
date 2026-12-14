@@ -263,8 +263,8 @@ def main() -> None:
     args = ap.parse_args()
 
     t0 = time.time()
-    print("Self-training: 4 stages. Rough times: finding lines ~1-3 min, reading ~2-4 min, "
-          "fine-tuning ~30-40 min, scoring ~2 min. Each stage shows its own time left.")
+    print("Self-training: 4 stages. Rough times: finding lines ~20s, reading ~1 min, "
+          "fine-tuning ~20-30 min, scoring ~1 min. Each stage shows its own time left.")
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     calib_every = next(r["val_every"] for r in cfg["data"]["real"] if "utrset" in r["labels"].lower())
 
