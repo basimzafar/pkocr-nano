@@ -73,7 +73,7 @@ def find_all_lines(pages_root: Path, splits: Path, out: Path) -> None:
         if gray is None:
             print(f"\n  skipped unreadable page {page}")
             continue
-        for n, (x0, y0, x1, y1) in enumerate(find_lines(gray), 1):
+        for n, (x0, y0, x1, y1) in enumerate((tuple(int(v) for v in b) for b in find_lines(gray)), 1):
             rel = f"lines/{page.stem}_l{n:03d}.png"
             cv2.imwrite(str(out / rel), gray[y0:y1, x0:x1])
             found.append({"image": rel, "page": str(page), "source": source, "box": [x0, y0, x1, y1]})
