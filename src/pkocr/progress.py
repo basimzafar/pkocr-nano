@@ -87,6 +87,10 @@ class Progress:
         sys.stdout.flush()
 
 
+def short(seconds: float) -> str:
+    return f"{int(seconds)}s" if seconds < 60 else duration(seconds)
+
+
 class Bar:
     """Live progress for a counted job (pages, lines, batches): done/total, rate, time left, finish.
 
@@ -111,16 +115,16 @@ class Bar:
         pct = self.done / self.total
         if self.done and el > 2:
             left = el / self.done * (self.total - self.done)
-            eta = f"left ~{duration(left)}  finish ~{time.strftime('%H:%M', time.localtime(time.time() + left))}"
+            eta = f"left ~{short(left)}  finish ~{time.strftime('%H:%M', time.localtime(time.time() + left))}"
         else:
             eta = "left: estimating..."
         extra = f"  {self.extra}" if self.extra else ""
-        return f"{self.title}: {pct:6.1%}  {self.done:,}/{self.total:,} {self.unit}{extra}  elapsed {duration(el)}  {eta}"
+        return f"{self.title}: {pct:6.1%}  {self.done:,}/{self.total:,} {self.unit}{extra}  elapsed {short(el)}  {eta}"
 
     def finish(self, text: str) -> None:
         if self.live:
             sys.stdout.write("\r\x1b[K")
-        print(f"{self.title}: done in {duration(time.time() - self.started)}. {text}", flush=True)
+        print(f"{self.title}: done in {short(time.time() - self.started)}. {text}", flush=True)
 
     def _show(self, text: str) -> None:
         if self.live:
