@@ -9,6 +9,9 @@ Real lines (`data.real`, e.g. UTRSet-Real from scripts/import_utrset.py) are mix
 each step's batch is all real with probability `fraction`, else all synthetic. Whole books
 (file-name prefix before the first "_") are held out for validation, and the best checkpoint is
 chosen on them; the real test split is never used here.
+
+`data.photo` (pkocr.photo) makes a share of the training lines look like low-resolution photos. The
+held-out books are then read both as they are and photo-like, and the average picks the checkpoint.
 """
 
 from __future__ import annotations
@@ -139,7 +142,8 @@ class Trainer:
         # independent draws, so this split is unbiased.
         # data.packed: read images from scripts/pack_dataset.py output (needed on a hard disk).
         self.packed = PackedImages(ROOT / cfg["data"]["packed"], labels) if cfg["data"].get("packed") else None
-        self.train_set = LineDataset(lines[:-n_val], self.codec, packed=self.packed, row_start=0)
+        self.train_set = LineDataset(lines[:-n_val], self.codec, packed=self.packed, row_start=0,
+                                     photo=cfg["data"].get("photo"))
         self.val_set = LineDataset(lines[-n_val:], self.codec, packed=self.packed, row_start=len(lines) - n_val)
         if self.packed:  # training only needs the arrays: free ~3 GB of Line objects (WSL has 8 GB)
             self.train_set.release_lines()
@@ -150,19 +154,23 @@ class Trainer:
         # val_every N > 0 holds out every Nth book for validation; 0 holds out nothing.
         self.real_sets: list[tuple[LineDataset, float]] = []
         self.real_val = None
+        self.photo_val = None
         val_lines = []
         for real in real_sets(cfg):
             real_lines = read_labels(ROOT / real["labels"])
             book = lambda ln: ln.image.name.split("_")[0]  # noqa: E731
             books = sorted({book(ln) for ln in real_lines})
             val_books = set(books[::real["val_every"]]) if real.get("val_every") else set()
-            self.real_sets.append((LineDataset([ln for ln in real_lines if book(ln) not in val_books], self.codec),
+            self.real_sets.append((LineDataset([ln for ln in real_lines if book(ln) not in val_books], self.codec,
+                                               photo=cfg["data"].get("photo")),
                                    real["fraction"]))
             val_lines += [ln for ln in real_lines if book(ln) in val_books]
             print(f"real lines {real['labels']}: {len(self.real_sets[-1][0]):,} train, "
                   f"{len(real_lines) - len(self.real_sets[-1][0]):,} validation ({len(val_books)} of {len(books)} books held out)")
         if val_lines:
             self.real_val = LineDataset(val_lines, self.codec)
+            if cfg["data"].get("photo"):  # the same held-out lines with a fixed photo effect on every line
+                self.photo_val = LineDataset(val_lines, self.codec, photo={**cfg["data"]["photo"], "p": 1.0}, photo_seed=0)
 
         self.model = build_model(cfg, self.codec).to(self.device)
         self.opt = torch.optim.AdamW(self.model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])
@@ -337,6 +345,11 @@ class Trainer:
                                         num_workers=min(2, t["num_workers"]))
                     key = res_real["summary"]["all"]["cer"]
                     msg = f"real {key:.2%}  |  synthetic: {msg}"
+                    if self.photo_val is not None:  # then the average of sharp and photo-like lines decides
+                        blurred = evaluate(self.model, self.photo_val, self.codec, self.device, amp=self.amp,
+                                           num_workers=min(2, t["num_workers"]))["summary"]["all"]["cer"]
+                        msg = f"photo-like {blurred:.2%}  {msg}"
+                        key = (key + blurred) / 2
                     if tb:
                         tb.add_scalar("val_cer/real", key, self.step)
                         tb.add_text("val/real_examples", "\n\n".join(

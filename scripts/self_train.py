@@ -9,7 +9,9 @@ Stage 2/4  read every line with the current model; keep only lines it reads with
            not trained on): the lowest cut-off at which the kept held-out lines have at most
            --target-cer character errors (default 3%).
 Stage 3/4  fine-tune (configs/crnn_v2_ft_self.yaml): synthetic + UTRSet-Real + the kept lines
-Stage 4/4  score the old and the new model on the UTRSet-Real test lines
+Stage 4/4  score the old and the new model on the UTRSet-Real test lines, as they are and with the photo
+           effect (pkocr.photo), and on our own "test" pages by the share of real Urdu words
+           (pkocr.wordcheck: those pages have no typed text, so this only compares models)
 
 Every stage shows live progress and time left. Run it again after a stop: finished stages are
 skipped and a stopped fine-tune resumes from its last save.
@@ -33,13 +35,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from pkocr.codec import Codec, has_arabic, visual_to_text  # noqa: E402
-from pkocr.data import STRIDE, load_image, read_labels  # noqa: E402
+from pkocr.data import STRIDE, LineDataset, load_image, read_labels  # noqa: E402
 from pkocr.metrics import ErrorCounts  # noqa: E402
 from pkocr.pagelines import book_line_images, find_lines  # noqa: E402
 from pkocr.progress import Bar, duration  # noqa: E402
 from pkocr.provenance import write_entry  # noqa: E402
 from pkocr.textnorm import normalize  # noqa: E402
 from pkocr.training import Trainer, build_model, evaluate  # noqa: E402
+from pkocr.wordcheck import known_share, load_words  # noqa: E402
 
 UTR = "data/external/utrset_real/UTRSet-Real"
 
@@ -63,9 +66,9 @@ def quiet_stderr():
 
 # ----------------------------------------------------------------------------- stage 1
 
-def find_all_lines(pages_root: Path, splits: Path, out: Path) -> None:
+def find_all_lines(pages_root: Path, splits: Path, out: Path, split: str = "finetune") -> None:
     rows = [ln.split("\t") for ln in splits.read_text(encoding="utf-8").splitlines()[1:] if ln.strip()]
-    pages = [(pages_root / r[0], r[1]) for r in rows if len(r) >= 4 and r[3] == "finetune"]
+    pages = [(pages_root / r[0], r[1]) for r in rows if len(r) >= 4 and r[3] == split]
     (out / "lines").mkdir(parents=True, exist_ok=True)
     found, bar = [], Bar("finding lines", len(pages), "pages")
     for k, (page, source) in enumerate(pages, 1):
@@ -228,31 +231,54 @@ def fine_tune(config: Path, run_dir: Path) -> None:
     write_entry(run_dir)
 
 
-def score(checkpoints: list[Path], labels: Path, run_dir: Path) -> None:
-    from pkocr.data import LineDataset
+def load_model(checkpoint: Path, device):
+    state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    codec = Codec(state["charset"])
+    model = build_model(state["config"], codec)
+    model.load_state_dict(state["model"])
+    return model.to(device), codec
+
+
+def score(checkpoints: list[Path], labels: Path, run_dir: Path, pages_root: Path) -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    results = {}
+    own = run_dir / "own_test_pages"
+    if not (own / "found.jsonl").exists():
+        find_all_lines(pages_root, pages_root / "splits.tsv", own, split="test")
+    found = [json.loads(x) for x in (own / "found.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    vocabulary = load_words(ROOT / "data/corpus/ur.txt", ROOT / "data/corpus/ur_words.txt")
+    results, selected = {}, None
     for ck in checkpoints:
-        state = torch.load(ck, map_location="cpu", weights_only=False)
-        codec = Codec(state["charset"])
-        model = build_model(state["config"], codec)
-        model.load_state_dict(state["model"])
-        model.to(device)
-        ds = LineDataset(read_labels(labels), codec)
-        bar = Bar(f"scoring {ck.parent.name}", 1, "batches")
+        model, codec = load_model(ck, device)
+        r = {}
+        for key, photo in (("sharp", None), ("photo", {"p": 1.0})):
+            ds = LineDataset(read_labels(labels), codec, photo=photo, photo_seed=0)
+            bar = Bar(f"scoring {ck.parent.name} ({'photo-like' if photo else 'as is'})", 1, "batches")
 
-        def tick(b, n, bar=bar):
-            bar.total = n
-            bar.update(b)
+            def tick(b, n, bar=bar):
+                bar.total = n
+                bar.update(b)
 
-        r = evaluate(model, ds, codec, device, num_workers=4, on_batch=tick)["summary"]["all"]
-        bar.finish(f"CER {r['cer']:.2%}, WER {r['wer']:.2%}")
+            r[key] = evaluate(model, ds, codec, device, num_workers=4, on_batch=tick)["summary"]["all"]
+            bar.finish(f"CER {r[key]['cer']:.2%}, WER {r[key]['wer']:.2%}")
+        got = read_with_confidence(model, codec, [own / f["image"] for f in found], device,
+                                   f"{ck.parent.name} reading your test pages")
+        texts = [visual_to_text(v) for v, _ in got]
+        if selected is None:  # the old model picks the lines (no photo scraps), then both read the same ones
+            selected = [i for i, (_, c) in enumerate(got) if c >= 0.8 and len(texts[i].split()) >= 3]
+        for source in ("book", "newspaper"):
+            known, total = known_share([texts[i] for i in selected if found[i]["source"] == source], vocabulary)
+            r[source] = {"known_words": known, "words": total, "share": known / max(total, 1)}
         results[str(ck)] = r
     (run_dir / "score_utrset_test.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-    print(f"\nUTRSet-Real test, {next(iter(results.values()))['lines']:,} lines (never trained on):\n")
-    print("| Model | Characters wrong (CER) | Words wrong (WER) |\n|---|---|---|")
+    print(f"\nUTRSet-Real test, {next(iter(results.values()))['sharp']['lines']:,} lines (never trained on). Lower is better:\n")
+    print("| Model | Characters wrong | Words wrong | Characters wrong, photo-like |\n|---|---|---|---|")
     for ck, r in results.items():
-        print(f"| {Path(ck).parent.name}/{Path(ck).name} | {r['cer']:.2%} | {r['wer']:.2%} |")
+        print(f"| {Path(ck).parent.name} | {r['sharp']['cer']:.2%} | {r['sharp']['wer']:.2%} | {r['photo']['cer']:.2%} |")
+    print(f"\nYour own test pages, {len(selected):,} lines (never trained on). Share of words read that are real Urdu "
+          "words. Higher is better:\n")
+    print("| Model | Book pages | Newspaper pages |\n|---|---|---|")
+    for ck, r in results.items():
+        print(f"| {Path(ck).parent.name} | {r['book']['share']:.2%} | {r['newspaper']['share']:.2%} |")
 
 
 def main() -> None:
@@ -268,9 +294,9 @@ def main() -> None:
     args = ap.parse_args()
 
     t0 = time.time()
-    print("Self-training: 4 stages. Rough times: finding lines ~20s, reading ~1 min, "
-          "fine-tuning ~20-30 min, scoring ~1 min. Each stage shows its own time left.")
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    print("Self-training: 4 stages. Rough times: finding lines ~20s, reading ~1 min, "
+          f"fine-tuning ~{cfg['train']['total_steps'] // 250 + 2} min, scoring ~3 min. Each stage shows its own time left.")
     calib_every = next(r["val_every"] for r in cfg["data"]["real"] if "utrset" in r["labels"].lower())
 
     stage(1, "finding text lines on your practice pages")
@@ -288,8 +314,8 @@ def main() -> None:
     stage(3, "fine-tuning")
     fine_tune(args.config, args.run_dir)
 
-    stage(4, "scoring on the UTRSet-Real test lines")
-    score([args.init, args.run_dir / "best.pt"], ROOT / UTR / "test/labels.tsv", args.run_dir)
+    stage(4, "scoring the old and new model")
+    score([args.init, args.run_dir / "best.pt"], ROOT / UTR / "test/labels.tsv", args.run_dir, args.pages_root)
     print(f"\nAll done in {duration(time.time() - t0)}.")
 
 

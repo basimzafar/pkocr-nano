@@ -1,0 +1,52 @@
+# Photo-like training: fine-tune crnn_v2_ft_self2_001 (best.pt) with half of all lines degraded while
+# loading to the sharpness of our WhatsApp book photos and newspaper pages (pkocr.photo: lower resolution,
+# blur, faded ink, JPEG). Our pages are read again by that model into data/pseudo/v3; no typing.
+# - Each step's batch: synthetic 45%, UTRSet-Real 35%, our pages 20%.
+# - The best checkpoint is chosen on the held-out UTRSet-Real books: average of sharp and photo-like.
+#   The UTRSet-Real test split and our "test" pages are never used for training.
+# - Short comparison (1,500 steps, 2026-12-15), without -> with the photo effect: held-out real CER
+#   8.22% -> 8.23%, photo-like 15.23% -> 13.41%; real words on unused practice lines: newspapers
+#   76.25% -> 79.71%, books 78.46% -> 78.70%. Loss was still falling, hence 10,000 steps here.
+# Don't edit a config that a logged run already used: copy it to a new version instead.
+
+seed: 6
+init_from: runs/crnn_v2_ft_self2_001/best.pt
+
+data:
+  charset: configs/charset.txt
+  train_labels: data/synthetic/v2/labels.tsv
+  packed: data/synthetic/v2/packed
+  val_count: 5000
+  photo:                   # make half of all training lines look like our photos (pkocr.photo)
+    p: 0.5
+  real:
+    - labels: data/external/utrset_real/UTRSet-Real/train/labels.tsv
+      fraction: 0.35
+      val_every: 10        # same held-out books as crnn_v2_ft_utr_001
+    - labels: data/pseudo/v3/labels.tsv
+      fraction: 0.2
+      val_every: 0         # no typed text: nothing to validate against
+
+model:
+  channels: [64, 128, 256, 256, 512, 512]
+  lstm_hidden: 256
+  lstm_layers: 2
+  dropout: 0.2
+  width_stride: 2
+
+train:
+  batch_size: 64
+  max_pixels: 2000000
+  lr: 0.0002
+  min_lr: 0.00001
+  weight_decay: 0.0001
+  warmup_steps: 200
+  total_steps: 10000
+  grad_clip: 5.0
+  amp: true
+  num_workers: 5
+  contiguous_batches: true
+  log_every: 100
+  eval_every: 1000
+  eval_limit: 2000
+  save_every: 500

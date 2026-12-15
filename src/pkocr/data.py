@@ -24,6 +24,7 @@ import torch
 
 from .bidi_order import to_visual
 from .codec import Codec, has_arabic
+from .photo import photo_effect, settings
 from .textnorm import normalize
 
 HEIGHT = 48
@@ -138,9 +139,14 @@ class LineDataset(torch.utils.data.Dataset):
     """
 
     def __init__(self, lines: list[Line], codec: Codec, height: int = HEIGHT,
-                 packed: PackedImages | None = None, row_start: int = 0):
+                 packed: PackedImages | None = None, row_start: int = 0, photo: dict | None = None,
+                 photo_seed: int | None = None):
         """`packed`: read images from a packed file instead of the PNG folder. `row_start`: data row of
-        labels.tsv that lines[0] came from (e.g. the validation lines start at len(all) - val_count)."""
+        labels.tsv that lines[0] came from (e.g. the validation lines start at len(all) - val_count).
+        `photo`: settings of pkocr.photo, applied to a share `p` of the lines. Random each time a line is
+        read, or always the same per line when `photo_seed` is given (for validation and tests)."""
+        self.photo = settings(photo) if photo is not None else None
+        self.photo_seed = photo_seed
         self.lines = lines  # main process only (evaluation, curriculum lengths)
         self.codec = codec
         self.height = height
@@ -197,7 +203,20 @@ class LineDataset(torch.utils.data.Dataset):
         if self._packed_path is not None:
             return self.__getitems__([i])[0]
         path = Path(self._paths[i].decode("utf-8"))
-        return load_image(path, self.height), self._target(i), i
+        if self.photo is None:
+            return load_image(path, self.height), self._target(i), i
+        img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            raise FileNotFoundError(path)
+        return to_ink(self._photo(img, i), self.height), self._target(i), i
+
+    def _photo(self, img: np.ndarray, i: int) -> np.ndarray:
+        if self.photo is None:
+            return img
+        # torch's generator is seeded differently in every worker process
+        seed = [self.photo_seed, int(i)] if self.photo_seed is not None else int(torch.randint(2 ** 62, (1,)))
+        rng = np.random.default_rng(seed)
+        return photo_effect(img, rng, self.photo) if rng.random() < self.photo["p"] else img
 
     def __getitems__(self, indices: list[int]) -> list:
         """A whole batch at once (the DataLoader calls this). From a packed file, lines that lie close
@@ -221,7 +240,7 @@ class LineDataset(torch.utils.data.Dataset):
             for i in order[k:j]:
                 o = int(self._offset[i]) - start
                 img = cv2.imdecode(np.frombuffer(buf, np.uint8, int(self._length[i]), o), cv2.IMREAD_GRAYSCALE)
-                images[int(i)] = to_ink(img, self.height)
+                images[int(i)] = to_ink(self._photo(img, int(i)), self.height)
             k = j
         return [(images[int(i)], self._target(int(i)), int(i)) for i in indices]
 
