@@ -38,3 +38,7 @@ data/external/
 
 # Self-training lines labelled by the model (scripts/self_train.py)
 data/pseudo/
+
+# Handwritten page lines and drawn handwriting (scripts/train_handwriting.py)
+data/handwriting/
+_trial*/

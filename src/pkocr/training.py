@@ -344,7 +344,9 @@ class Trainer:
                     res_real = evaluate(self.model, self.real_val, self.codec, self.device, amp=self.amp,
                                         num_workers=min(2, t["num_workers"]))
                     key = res_real["summary"]["all"]["cer"]
-                    msg = f"real {key:.2%}  |  synthetic: {msg}"
+                    parts = "".join(f"{k[7:]} {v['cer']:.2%}  " for k, v in res_real["summary"].items()
+                                    if k.startswith("source=") and self.cfg["data"].get("show_sources"))
+                    msg = f"held-out {key:.2%}  {parts}|  synthetic: {msg}" if parts else f"real {key:.2%}  |  synthetic: {msg}"
                     if self.photo_val is not None:  # then the average of sharp and photo-like lines decides
                         blurred = evaluate(self.model, self.photo_val, self.codec, self.device, amp=self.amp,
                                            num_workers=min(2, t["num_workers"]))["summary"]["all"]["cer"]

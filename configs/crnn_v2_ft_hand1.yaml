@@ -1,0 +1,50 @@
+# Handwriting round 1 (scripts/train_handwriting.py): fine-tune crnn_v2_ft_photo_001 on drawn handwriting-like
+# lines with known text (pkocr.synth.handwriting), mixed with printed lines so print isn't forgotten.
+# The best checkpoint is chosen on held-out printed books and held-out drawn handwriting together.
+# Don't edit a config that a logged run already used: copy it to a new version instead.
+
+seed: 7
+init_from: runs/crnn_v2_ft_photo_001/best.pt
+
+data:
+  charset: configs/charset.txt
+  train_labels: data/synthetic/v2/labels.tsv
+  packed: data/synthetic/v2/packed
+  val_count: 5000
+  photo:                   # make 30% of all training lines look like our photos (pkocr.photo)
+    p: 0.3
+  show_sources: true       # print held-out errors for printed books and drawn handwriting separately
+  real:
+    - labels: data/external/utrset_real/UTRSet-Real/train/labels.tsv
+      fraction: 0.25
+      val_every: 10
+    - labels: data/handwriting/drawn_v1/labels.tsv
+      fraction: 0.45
+      val_every: 200       # 2 of 400 groups of 250 drawn lines
+    - labels: data/pseudo/v3/labels.tsv
+      fraction: 0.1
+      val_every: 0
+
+model:
+  channels: [64, 128, 256, 256, 512, 512]
+  lstm_hidden: 256
+  lstm_layers: 2
+  dropout: 0.2
+  width_stride: 2
+
+train:
+  batch_size: 64
+  max_pixels: 2000000
+  lr: 0.0003
+  min_lr: 0.00001
+  weight_decay: 0.0001
+  warmup_steps: 200
+  total_steps: 12000
+  grad_clip: 5.0
+  amp: true
+  num_workers: 5
+  contiguous_batches: true
+  log_every: 100
+  eval_every: 1000
+  eval_limit: 2000
+  save_every: 500
