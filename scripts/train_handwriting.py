@@ -44,6 +44,10 @@ from pkocr.progress import Bar, duration  # noqa: E402
 from pkocr.textnorm import normalize  # noqa: E402
 from pkocr.wordcheck import known_share, load_words  # noqa: E402
 
+# Stage 2 forks helper processes. If OpenCV has started its own threads by then (stage 1), the helpers wait
+# for those threads forever, because a fork doesn't copy them.
+cv2.setNumThreads(0)
+
 SHARD = 250
 _state: dict = {}
 
@@ -86,7 +90,6 @@ def cut_pages(pages: Path, out: Path) -> None:
 # ----------------------------------------------------------------------------- stage 2
 
 def _start_worker() -> None:
-    cv2.setNumThreads(1)
     from pkocr.synth.render import setup_fonts  # Pango must start after the fork
     setup_fonts(ROOT / "data/fonts")
 

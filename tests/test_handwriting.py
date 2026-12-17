@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 
@@ -70,3 +71,18 @@ def test_thinning_leaves_a_connected_thin_stroke():
     line = thin(mask)
     assert line.sum(0).max() <= 2
     assert cv2.connectedComponents(line)[0] == 2
+
+
+def test_drawing_right_after_cutting_does_not_hang(tmp_path):
+    """Both stages in one process, as in a fresh run: OpenCV's threads used to block the forked helpers."""
+    pytest.importorskip("gi")
+    if not (ROOT / "data/corpus/ur.txt").exists() or not (ROOT / "data/fonts/NotoNaskhArabic-Regular.ttf").exists():
+        pytest.skip("corpus or fonts missing")
+    pages = tmp_path / "pages"
+    pages.mkdir()
+    for k in range(4):
+        cv2.imwrite(str(pages / f"{k}.png"), notebook_page()[0])
+    code = ("import sys; from pathlib import Path; sys.path.insert(0, 'scripts'); import train_handwriting as t; "
+            f"o = Path({str(tmp_path)!r}); t.cut_pages(o / 'pages', o / 'lines'); t.draw_handwriting(o / 'drawn', 250, 1)")
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=True, timeout=120)
+    assert len((tmp_path / "drawn/labels.tsv").read_text(encoding="utf-8").splitlines()) > 200
