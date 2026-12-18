@@ -152,6 +152,7 @@ class Trainer:
 
         # data.real: one real line set or a list of them, each {labels, fraction, val_every}.
         # val_every N > 0 holds out every Nth book for validation; 0 holds out nothing.
+        # val_labels (optional): a separate file of validation lines for that set.
         self.real_sets: list[tuple[LineDataset, float]] = []
         self.real_val = None
         self.photo_val = None
@@ -167,6 +168,10 @@ class Trainer:
             val_lines += [ln for ln in real_lines if book(ln) in val_books]
             print(f"real lines {real['labels']}: {len(self.real_sets[-1][0]):,} train, "
                   f"{len(real_lines) - len(self.real_sets[-1][0]):,} validation ({len(val_books)} of {len(books)} books held out)")
+            if real.get("val_labels"):  # a dataset's own validation split, never trained on
+                extra = read_labels(ROOT / real["val_labels"])
+                val_lines += extra
+                print(f"  + {len(extra):,} validation lines from {real['val_labels']}")
         if val_lines:
             self.real_val = LineDataset(val_lines, self.codec)
             if cfg["data"].get("photo"):  # the same held-out lines with a fixed photo effect on every line
