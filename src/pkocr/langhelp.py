@@ -1,0 +1,84 @@
+"""Language helper: which letters and words are likely in Urdu, counted from our own text collection, used
+to choose between close readings (CTC beam search). No neural network and no outside model.
+
+    lh = LanguageHelper("data/language/v1.bin", codec)
+    visual = lh.decode([log_probs])     # log_probs: (frames, classes) numpy, natural log
+
+The counting and the search are in langhelp.cpp, compiled with g++ on first use.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import os
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+SOURCE = Path(__file__).with_name("langhelp.cpp")
+# Chosen on validation lines by scripts/tune_language_helper.py
+WEIGHTS = {"letters": 0.15, "words": 0.3, "per_letter": 1.4, "per_word": 0.375}
+TICK = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int)
+_lib = None
+
+
+def library():
+    global _lib
+    if _lib is None:
+        cache = Path(os.environ.get("PKOCR_CACHE", Path.home() / ".cache/pkocr"))
+        so = cache / f"langhelp_{hashlib.sha1(SOURCE.read_bytes()).hexdigest()[:12]}.so"
+        if not so.exists():
+            cache.mkdir(parents=True, exist_ok=True)
+            tmp = so.with_suffix(f".{os.getpid()}.tmp")
+            subprocess.run(["g++", "-O3", "-march=native", "-std=c++17", "-fopenmp", "-shared", "-fPIC", str(SOURCE),
+                            "-o", str(tmp)], check=True)
+            tmp.replace(so)
+        _lib = ctypes.CDLL(str(so))
+        _lib.lh_open.restype = ctypes.c_void_p
+        _lib.lh_text_score.restype = ctypes.c_float
+    return _lib
+
+
+def build(text: Path, out: Path, min_count=(1, 1, 1, 2, 2, 3, 3, 3), min_word=2, min_pair=2, on_step=None) -> None:
+    """text: lines of class-index bytes in visual order, each " line " + 0 (see scripts/build_language_helper.py)."""
+    tick = TICK(lambda a, b: on_step(a, b) if on_step else None)
+    tmp = out.with_suffix(".tmp")
+    code = library().lh_build(str(text).encode(), str(tmp).encode(), (ctypes.c_int * 8)(*min_count), min_word, min_pair, tick)
+    if code:
+        raise RuntimeError(f"building the language helper failed (code {code})")
+    tmp.replace(out)
+
+
+class LanguageHelper:
+    def __init__(self, path: str | Path, codec, **weights):
+        self.codec = codec
+        self.weights = {**WEIGHTS, **weights}
+        self.handle = ctypes.c_void_p(library().lh_open(str(path).encode(), codec.index[" "]))
+        if not self.handle:
+            raise ValueError(f"{path} is missing or is not a language helper file")
+
+    def __del__(self):
+        if getattr(self, "handle", None):
+            library().lh_close(self.handle)
+
+    def text_score(self, visual: str) -> float:
+        b = bytes(self.codec.encode(visual))
+        return library().lh_text_score(self.handle, b, len(b))
+
+    def decode(self, log_probs: list[np.ndarray], beam: int = 24, cut: float = 1e-4, **weights) -> list[str]:
+        """One visual-order string per (frames, classes) array."""
+        if not log_probs:
+            return []
+        w = {**self.weights, **weights}
+        flat = np.ascontiguousarray(np.concatenate(log_probs), dtype=np.float32)
+        frames = np.array([len(x) for x in log_probs], dtype=np.int32)
+        longest = int(frames.max()) + 1
+        out, lengths = np.zeros((len(frames), longest), np.uint8), np.zeros(len(frames), np.int32)
+        ptr = lambda a, t: a.ctypes.data_as(ctypes.POINTER(t))  # noqa: E731
+        f = ctypes.c_float
+        library().lh_decode(self.handle, ptr(flat, f), ptr(frames, ctypes.c_int), len(frames), flat.shape[1], beam,
+                            f(float(np.log(cut))), f(w["letters"]), f(w["words"]), f(w["per_letter"]), f(w["per_word"]),
+                            os.cpu_count() or 4, longest, ptr(out, ctypes.c_uint8), ptr(lengths, ctypes.c_int))
+        return ["".join(self.codec.chars[c - 1] for c in row[:n]) for row, n in zip(out, lengths)]

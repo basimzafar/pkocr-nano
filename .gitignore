@@ -42,3 +42,6 @@ data/pseudo/
 # Handwritten page lines and drawn handwriting (scripts/train_handwriting.py)
 data/handwriting/
 _trial*/
+
+# language helper built by scripts/build_language_helper.py
+data/language/

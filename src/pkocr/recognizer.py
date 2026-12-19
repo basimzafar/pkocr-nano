@@ -3,6 +3,10 @@
     from pkocr.recognizer import Recognizer
     rec = Recognizer("runs/crnn_v1_001/best.pt")
     print(rec.read("line.png"))
+
+With the language helper (better readings; see pkocr.langhelp):
+
+    rec = Recognizer("runs/crnn_v2_ft_hand4_001/best.pt", helper="data/language/v1.bin")
 """
 
 from __future__ import annotations
@@ -18,13 +22,17 @@ from .training import build_model
 
 
 class Recognizer:
-    def __init__(self, checkpoint: str | Path, device: str | None = None):
+    def __init__(self, checkpoint: str | Path, device: str | None = None, helper: str | Path | None = None):
         state = torch.load(checkpoint, map_location="cpu", weights_only=False)
         self.codec = Codec(state["charset"])
         self.model = build_model(state["config"], self.codec)
         self.model.load_state_dict(state["model"])
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model.to(self.device).eval()
+        self.helper = None
+        if helper:
+            from .langhelp import LanguageHelper
+            self.helper = LanguageHelper(helper, self.codec)
 
     @torch.no_grad()
     def read_images(self, images: list[np.ndarray]) -> list[str]:
@@ -34,8 +42,11 @@ class Recognizer:
         for k, im in enumerate(images):
             x[k, 0, :, : im.shape[1]] = torch.from_numpy(im)
         logits = self.model(x.to(self.device))
-        best = logits.argmax(-1).cpu().numpy()
         lengths = self.model.output_lengths(torch.tensor([im.shape[1] for im in images])).numpy()
+        if self.helper:
+            lp = logits.float().log_softmax(-1).cpu().numpy()
+            return [visual_to_text(v) for v in self.helper.decode([lp[: n, k] for k, n in enumerate(lengths)])]
+        best = logits.argmax(-1).cpu().numpy()
         return [visual_to_text(self.codec.decode_greedy(best[: lengths[k], k])) for k in range(len(images))]
 
     def read(self, path: str | Path) -> str:
