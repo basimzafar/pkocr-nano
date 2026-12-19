@@ -1,0 +1,63 @@
+# Round 4 (scripts/train_round4.py): fine-tune crnn_v2_ft_hand3_001 with our own pages read again, no typing.
+# - Handwritten practice pages read by hand3 (data/handwriting/kept_v2).
+# - Printed practice pages read by crnn_v2_ft_photo_001 (data/pseudo/v4), with 2.5x the share they had in
+#   hand3, because hand3 lost 2.6 points on newspapers.
+# The best checkpoint is chosen on the validation lines; test splits and test pages are never used for it.
+# Don't edit a config that a logged run already used: copy it to a new version instead.
+
+seed: 10
+init_from: runs/crnn_v2_ft_hand3_001/best.pt
+
+data:
+  charset: configs/charset.txt
+  train_labels: data/synthetic/v2/labels.tsv
+  packed: data/synthetic/v2/packed
+  val_count: 5000
+  photo:                   # make 40% of all training lines look like our photos (pkocr.photo)
+    p: 0.4
+  show_sources: true       # print held-out errors per source
+  real:
+    - labels: data/handwriting/real_v1/uhwr_train.tsv
+      fraction: 0.22
+      val_every: 0
+      val_labels: data/handwriting/real_v1/uhwr_val.tsv
+    - labels: data/handwriting/real_v1/ohul_train.tsv
+      fraction: 0.2
+      val_every: 0
+      val_labels: data/handwriting/real_v1/ohul_val.tsv
+    - labels: data/external/utrset_real/UTRSet-Real/train/labels.tsv
+      fraction: 0.15
+      val_every: 10        # same held-out books as before
+    - labels: data/pseudo/v4/labels.tsv
+      fraction: 0.25
+      val_every: 0
+    - labels: data/handwriting/kept_v2/labels.tsv
+      fraction: 0.06
+      val_every: 0
+    - labels: data/handwriting/drawn_v1/labels.tsv
+      fraction: 0.05
+      val_every: 200
+
+model:
+  channels: [64, 128, 256, 256, 512, 512]
+  lstm_hidden: 256
+  lstm_layers: 2
+  dropout: 0.2
+  width_stride: 2
+
+train:
+  batch_size: 64
+  max_pixels: 2000000
+  lr: 0.0002
+  min_lr: 0.00001
+  weight_decay: 0.0001
+  warmup_steps: 200
+  total_steps: 8000
+  grad_clip: 5.0
+  amp: true
+  num_workers: 5
+  contiguous_batches: true
+  log_every: 100
+  eval_every: 1000
+  eval_limit: 2000
+  save_every: 500
