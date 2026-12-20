@@ -48,7 +48,7 @@ sudo apt install -y git python3-venv python3-dev build-essential \
 ## 4. Get the code
 
 ```bash
-git clone https://github.com/MasoodZaf/PKoCR_Nano-1.0.git ~/pkocr_nano-1.0
+git clone https://github.com/basimzafar/pkocr-nano.git ~/pkocr_nano-1.0
 ```
 
 ```bash
