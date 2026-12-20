@@ -25,6 +25,8 @@ import torch
 from .bidi_order import to_visual
 from .codec import Codec, has_arabic
 from .photo import photo_effect, settings
+from .slant import settings as slant_settings
+from .slant import slant_effect
 from .textnorm import normalize
 
 HEIGHT = 48
@@ -140,11 +142,13 @@ class LineDataset(torch.utils.data.Dataset):
 
     def __init__(self, lines: list[Line], codec: Codec, height: int = HEIGHT,
                  packed: PackedImages | None = None, row_start: int = 0, photo: dict | None = None,
-                 photo_seed: int | None = None):
+                 photo_seed: int | None = None, slant: dict | None = None):
         """`packed`: read images from a packed file instead of the PNG folder. `row_start`: data row of
         labels.tsv that lines[0] came from (e.g. the validation lines start at len(all) - val_count).
         `photo`: settings of pkocr.photo, applied to a share `p` of the lines. Random each time a line is
-        read, or always the same per line when `photo_seed` is given (for validation and tests)."""
+        read, or always the same per line when `photo_seed` is given (for validation and tests).
+        `slant`: settings of pkocr.slant, likewise for a share `p` of the lines (before the photo effect)."""
+        self.slant = slant_settings(slant) if slant is not None else None
         self.photo = settings(photo) if photo is not None else None
         self.photo_seed = photo_seed
         self.lines = lines  # main process only (evaluation, curriculum lengths)
@@ -203,20 +207,28 @@ class LineDataset(torch.utils.data.Dataset):
         if self._packed_path is not None:
             return self.__getitems__([i])[0]
         path = Path(self._paths[i].decode("utf-8"))
-        if self.photo is None:
+        if self.photo is None and self.slant is None:
             return load_image(path, self.height), self._target(i), i
         img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if img is None:
             raise FileNotFoundError(path)
-        return to_ink(self._photo(img, i), self.height), self._target(i), i
+        return to_ink(self._effects(img, i, self._any_image), self.height), self._target(i), i
 
-    def _photo(self, img: np.ndarray, i: int) -> np.ndarray:
-        if self.photo is None:
+    def _any_image(self, rng: np.random.Generator) -> np.ndarray | None:
+        path = self._paths[int(rng.integers(len(self._paths)))].decode("utf-8")
+        return cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+
+    def _effects(self, img: np.ndarray, i: int, another) -> np.ndarray:
+        """The slant and photo effects, each on its share of the lines. `another(rng)`: some other line image."""
+        if self.photo is None and self.slant is None:
             return img
         # torch's generator is seeded differently in every worker process
         seed = [self.photo_seed, int(i)] if self.photo_seed is not None else int(torch.randint(2 ** 62, (1,)))
         rng = np.random.default_rng(seed)
-        return photo_effect(img, rng, self.photo) if rng.random() < self.photo["p"] else img
+        if self.slant is not None and rng.random() < self.slant["p"] and not text_is_lighter(img):
+            other = another(rng)
+            img = slant_effect(img, rng, self.slant, None if other is None or text_is_lighter(other) else other)
+        return photo_effect(img, rng, self.photo) if self.photo is not None and rng.random() < self.photo["p"] else img
 
     def __getitems__(self, indices: list[int]) -> list:
         """A whole batch at once (the DataLoader calls this). From a packed file, lines that lie close
@@ -237,10 +249,12 @@ class LineDataset(torch.utils.data.Dataset):
             start = int(self._offset[order[k]])
             end = int(self._offset[order[j - 1]] + self._length[order[j - 1]])
             buf = os.pread(self._fd, end - start, start)
+            last = None  # the line before it in the file serves as its neighbour
             for i in order[k:j]:
                 o = int(self._offset[i]) - start
                 img = cv2.imdecode(np.frombuffer(buf, np.uint8, int(self._length[i]), o), cv2.IMREAD_GRAYSCALE)
-                images[int(i)] = to_ink(self._photo(img, int(i)), self.height)
+                images[int(i)] = to_ink(self._effects(img, int(i), lambda rng, last=last: last), self.height)
+                last = img
             k = j
         return [(images[int(i)], self._target(int(i)), int(i)) for i in indices]
 

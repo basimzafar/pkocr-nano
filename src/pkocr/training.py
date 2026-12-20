@@ -12,6 +12,7 @@ chosen on them; the real test split is never used here.
 
 `data.photo` (pkocr.photo) makes a share of the training lines look like low-resolution photos. The
 held-out books are then read both as they are and photo-like, and the average picks the checkpoint.
+`data.slant` (pkocr.slant) tilts a share of the training lines, some with pieces of another line showing.
 """
 
 from __future__ import annotations
@@ -143,7 +144,7 @@ class Trainer:
         # data.packed: read images from scripts/pack_dataset.py output (needed on a hard disk).
         self.packed = PackedImages(ROOT / cfg["data"]["packed"], labels) if cfg["data"].get("packed") else None
         self.train_set = LineDataset(lines[:-n_val], self.codec, packed=self.packed, row_start=0,
-                                     photo=cfg["data"].get("photo"))
+                                     photo=cfg["data"].get("photo"), slant=cfg["data"].get("slant"))
         self.val_set = LineDataset(lines[-n_val:], self.codec, packed=self.packed, row_start=len(lines) - n_val)
         if self.packed:  # training only needs the arrays: free ~3 GB of Line objects (WSL has 8 GB)
             self.train_set.release_lines()
@@ -163,7 +164,7 @@ class Trainer:
             books = sorted({book(ln) for ln in real_lines})
             val_books = set(books[::real["val_every"]]) if real.get("val_every") else set()
             self.real_sets.append((LineDataset([ln for ln in real_lines if book(ln) not in val_books], self.codec,
-                                               photo=cfg["data"].get("photo")),
+                                               photo=cfg["data"].get("photo"), slant=cfg["data"].get("slant")),
                                    real["fraction"]))
             val_lines += [ln for ln in real_lines if book(ln) in val_books]
             print(f"real lines {real['labels']}: {len(self.real_sets[-1][0]):,} train, "
