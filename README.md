@@ -85,7 +85,7 @@ python scripts/read_pages.py my_pages --out my_pages_text
 ```
 
 `my_pages` is a picture or a folder of pictures: book pages, newspaper pages or handwriting on ruled paper. Each page gives
-a `.txt` file in reading order and an `.html` file for proofreading, with unsure lines marked.
+a `.txt` file in reading order and an `.html` file for proofreading, with doubtful words marked.
 
 ### Read a line image
 

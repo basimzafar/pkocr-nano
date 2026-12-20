@@ -19,6 +19,7 @@ import torch
 from .codec import Codec, visual_to_text
 from .data import STRIDE, load_image
 from .training import build_model
+from .wordmarks import HELPERS, READINGS, Word, signs, words_of
 
 
 class Recognizer:
@@ -39,28 +40,42 @@ class Recognizer:
         return [text for text, _ in self.read_with_confidence(images)]
 
     @torch.no_grad()
-    def read_with_confidence(self, images: list[np.ndarray]) -> list[tuple[str, float]]:
-        """(text, confidence 0..1) per image. Confidence is how sure the model itself was of the letters it
-        saw (mean peak probability), before the language helper."""
+    def _look(self, images: list[np.ndarray]) -> list[tuple[np.ndarray, str, list[float]]]:
+        """Per image: (log-probabilities per frame, the letters seen in visual order, how clearly each was seen)."""
         width = -(-max(im.shape[1] for im in images) // STRIDE) * STRIDE
         x = torch.zeros(len(images), 1, images[0].shape[0], width)
         for k, im in enumerate(images):
             x[k, 0, :, : im.shape[1]] = torch.from_numpy(im)
-        logits = self.model(x.to(self.device))
+        lps = self.model(x.to(self.device)).float().log_softmax(-1).cpu().numpy()
         lengths = self.model.output_lengths(torch.tensor([im.shape[1] for im in images])).numpy()
-        peak, best = (v.cpu().numpy() for v in logits.float().softmax(-1).max(-1))
-        conf = []
+        out = []
         for k, n in enumerate(lengths):
-            p, b = peak[:n, k], best[:n, k]
-            starts = np.flatnonzero(np.diff(b, prepend=0) != 0)  # one run of frames per letter
-            tops = [p[s:e].max() for s, e in zip(starts, [*starts[1:], n]) if b[s] != 0]
-            conf.append(float(np.mean(tops)) if tops else 0.0)
-        if self.helper:
-            lp = logits.float().log_softmax(-1).cpu().numpy()
-            visual = self.helper.decode([lp[: n, k] for k, n in enumerate(lengths)])
-        else:
-            visual = [self.codec.decode_greedy(best[: n, k]) for k, n in enumerate(lengths)]
-        return [(visual_to_text(v), c) for v, c in zip(visual, conf)]
+            lp = lps[:n, k]
+            best, peak = lp.argmax(-1), np.exp(lp.max(-1))
+            starts = np.flatnonzero(np.diff(best, prepend=0) != 0)  # one run of frames per letter
+            peaks = [float(peak[s:e].max()) for s, e in zip(starts, [*starts[1:], n]) if best[s] != 0]
+            out.append((lp, self.codec.decode_greedy(best), peaks))
+        return out
+
+    def read_with_confidence(self, images: list[np.ndarray]) -> list[tuple[str, float]]:
+        """(text, confidence 0..1) per image. Confidence is how sure the model itself was of the letters it
+        saw (mean peak probability), before the language helper."""
+        looked = self._look(images)
+        visual = self.helper.decode([lp for lp, _, _ in looked]) if self.helper else [seen for _, seen, _ in looked]
+        return [(visual_to_text(v), float(np.mean(p)) if p else 0.0) for v, (_, _, p) in zip(visual, looked)]
+
+    def read_words(self, images: list[np.ndarray]) -> list[tuple[str, float, list[Word]]]:
+        """(text, confidence, words in reading order with their chance of being right). Needs the helper."""
+        return [(visual_to_text(visual), float(np.mean(p)) if p else 0.0, words_of(visual, rows, others))
+                for visual, rows, others, p in self.word_signs(images)]
+
+    def word_signs(self, images: list[np.ndarray]) -> list[tuple[str, np.ndarray, list[str | None], list[float]]]:
+        """(best reading in visual order, signs per word, the other reading per word, letter peaks) per image."""
+        looked = self._look(images)
+        lps = [lp for lp, _, _ in looked]
+        rereads = zip(*(self.helper.decode(lps, **w) for w in HELPERS))
+        return [(readings[0][0], *signs(readings, again, seen, p, self.helper.word_count), p)
+                for readings, again, (_, seen, p) in zip(self.helper.decode_several(lps, READINGS), rereads, looked)]
 
     def read(self, path: str | Path) -> str:
         return self.read_images([load_image(Path(path))])[0]

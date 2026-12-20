@@ -38,6 +38,7 @@ def library():
         _lib = ctypes.CDLL(str(so))
         _lib.lh_open.restype = ctypes.c_void_p
         _lib.lh_text_score.restype = ctypes.c_float
+        _lib.lh_word_count.restype = ctypes.c_uint32
     return _lib
 
 
@@ -67,18 +68,29 @@ class LanguageHelper:
         b = bytes(self.codec.encode(visual))
         return library().lh_text_score(self.handle, b, len(b))
 
+    def word_count(self, visual_word: str) -> int:
+        b = bytes(self.codec.encode(visual_word))
+        return library().lh_word_count(self.handle, b, len(b))
+
     def decode(self, log_probs: list[np.ndarray], beam: int = 24, cut: float = 1e-4, **weights) -> list[str]:
         """One visual-order string per (frames, classes) array."""
+        return [best[0][0] for best in self.decode_several(log_probs, 1, beam, cut, **weights)]
+
+    def decode_several(self, log_probs: list[np.ndarray], keep: int, beam: int = 24, cut: float = 1e-4,
+                       **weights) -> list[list[tuple[str, float]]]:
+        """The `keep` best (visual-order string, score) per array, best first."""
         if not log_probs:
             return []
         w = {**self.weights, **weights}
         flat = np.ascontiguousarray(np.concatenate(log_probs), dtype=np.float32)
         frames = np.array([len(x) for x in log_probs], dtype=np.int32)
         longest = int(frames.max()) + 1
-        out, lengths = np.zeros((len(frames), longest), np.uint8), np.zeros(len(frames), np.int32)
+        shape = (len(frames), keep)
+        out, lengths, score = np.zeros((*shape, longest), np.uint8), np.zeros(shape, np.int32), np.zeros(shape, np.float32)
         ptr = lambda a, t: a.ctypes.data_as(ctypes.POINTER(t))  # noqa: E731
         f = ctypes.c_float
         library().lh_decode(self.handle, ptr(flat, f), ptr(frames, ctypes.c_int), len(frames), flat.shape[1], beam,
                             f(float(np.log(cut))), f(w["letters"]), f(w["words"]), f(w["per_letter"]), f(w["per_word"]),
-                            os.cpu_count() or 4, longest, ptr(out, ctypes.c_uint8), ptr(lengths, ctypes.c_int))
-        return ["".join(self.codec.chars[c - 1] for c in row[:n]) for row, n in zip(out, lengths)]
+                            os.cpu_count() or 4, keep, longest, ptr(out, ctypes.c_uint8), ptr(lengths, ctypes.c_int), ptr(score, f))
+        return [[("".join(self.codec.chars[c - 1] for c in row[:n]), float(s)) for row, n, s in zip(*line) if n >= 0]
+                for line in zip(out, lengths, score)]

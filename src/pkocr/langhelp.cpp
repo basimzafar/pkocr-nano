@@ -146,13 +146,19 @@ extern "C" float lh_text_score(void* p, const u8* s, int n) {  // mean log P per
     return (float)(t / std::max(n, 1));
 }
 
+extern "C" u32 lh_word_count(void* p, const u8* s, int n) {  // how often the word is in our text (0: rare or never)
+    u64 w = WORD0; for (int i = 0; i < n; i++) w = word_step(w, s[i]);
+    const Entry* e = ((LM*)p)->find(8, w); return e ? e->count : 0;
+}
+
 static const float NEG = -1e30f;
 static inline float ladd(float a, float b) { if (a < b) std::swap(a, b); return b <= NEG / 2 ? a : a + std::log1p(std::exp(b - a)); }
 
 struct Node { int parent, c, have; u64 hist, word, prev; float lm, wd; int len, words;
               float pb, pnb, nb, nnb; int stamp; std::vector<std::pair<int, int>> kids; };
 
-static int decode(const LM& lm, const float* lp, int T, int C, int beam, float cut, float a, float w, float b, float wb, u8* out) {
+static void decode(const LM& lm, const float* lp, int T, int C, int beam, float cut, float a, float w, float b, float wb,
+                  int keep, int max_len, u8* out, int* out_len, float* score) {
     std::vector<Node> ns; ns.reserve(4096);
     Node r{}; r.parent = -1; r.hist = lm.space; r.have = 1; r.word = WORD0; r.pb = 0; r.pnb = NEG; r.nb = r.nnb = NEG; r.stamp = -1;
     ns.push_back(r);
@@ -190,19 +196,24 @@ static int decode(const LM& lm, const float* lp, int T, int C, int beam, float c
             cur.clear(); for (size_t j = 0; j < sc.size(); j++) { int i = sc[j].second; if ((int)j < beam) cur.push_back(i); else ns[i].pb = ns[i].pnb = NEG; }
         } else cur = nxt;
     }
-    int best = 0; float bs = -INFINITY;
-    for (int i : cur) { const Node& x = ns[i]; float s = total(x); if (x.word != WORD0) s += w * lm.word(x.prev, x.word) + wb; if (s > bs) { bs = s; best = i; } }
-    int n = ns[best].len; for (int i = best, k = n; i > 0; i = ns[i].parent) out[--k] = ns[i].c;
-    return n;
+    std::vector<std::pair<float, int>> fin;
+    for (int i : cur) { const Node& x = ns[i]; float s = total(x); if (x.word != WORD0) s += w * lm.word(x.prev, x.word) + wb; fin.push_back({-s, i}); }
+    std::sort(fin.begin(), fin.end());
+    for (int j = 0; j < keep; j++) {  // the best readings, best first; length -1: no more
+        out_len[j] = -1; if (j >= (int)fin.size()) continue;
+        int i = fin[j].second; score[j] = -fin[j].first; out_len[j] = ns[i].len;
+        for (int k = ns[i].len; i > 0; i = ns[i].parent) out[(u64)j * max_len + --k] = ns[i].c;
+    }
 }
 
-// lp: all lines' log-probabilities one after another (T[i] x C each); out: max_len bytes per line.
+// lp: all lines' log-probabilities one after another (T[i] x C each); out: `keep` readings of max_len bytes per line.
 extern "C" void lh_decode(void* p, const float* lp, const int* T, int lines, int C, int beam, float cut, float a, float w,
-                          float b, float wb, int threads, int max_len, u8* out, int* out_len) {
+                          float b, float wb, int threads, int keep, int max_len, u8* out, int* out_len, float* score) {
     std::vector<u64> at(lines + 1, 0); for (int i = 0; i < lines; i++) at[i + 1] = at[i] + (u64)T[i] * C;
     std::atomic<int> next(0); std::vector<std::thread> ts;
     for (int t = 0; t < threads; t++) ts.emplace_back([&] {
-        for (int i; (i = next++) < lines;) out_len[i] = decode(*(LM*)p, lp + at[i], T[i], C, beam, cut, a, w, b, wb, out + (u64)i * max_len);
+        for (int i; (i = next++) < lines;) decode(*(LM*)p, lp + at[i], T[i], C, beam, cut, a, w, b, wb, keep, max_len,
+                                                     out + (u64)i * keep * max_len, out_len + (u64)i * keep, score + (u64)i * keep);
     });
     for (auto& t : ts) t.join();
 }
