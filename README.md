@@ -38,8 +38,8 @@ About 1-3% of the handwriting lines are left out because they contain characters
 - On very unclear writing, the language helper can replace a nonsense word with a real but wrong one.
 - Some passages in the handwriting datasets were copied by several writers, so a little test text also appears in
   training lines. Results on completely new text may be somewhat worse.
-- There is no single command yet that turns a full page into a text file. The model reads line images; the code that
-  finds lines on a page is in `pkocr.pagelines` (print) and `pkocr.handlines` (handwriting).
+- Newspaper front pages read poorly: big headlines, white text on black and text around pictures are often missed, and
+  stories can come out mixed. Inside pages with plain columns read much better.
 
 ## How it works
 
@@ -76,9 +76,18 @@ python scripts/check_env.py
 pytest
 ```
 
-### Read a line image
+### Read pages
 
 Trained models and the language helper file are too large for git, so this repository doesn't include them.
+
+```bash
+python scripts/read_pages.py my_pages --out my_pages_text
+```
+
+`my_pages` is a picture or a folder of pictures: book pages, newspaper pages or handwriting on ruled paper. Each page gives
+a `.txt` file in reading order and an `.html` file for proofreading, with unsure lines marked.
+
+### Read a line image
 
 ```python
 from pkocr.recognizer import Recognizer

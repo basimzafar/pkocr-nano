@@ -116,8 +116,9 @@ def _xycut(ink: np.ndarray, lh: float, min_col_gap: float, min_row_gap: float,
     return leaves
 
 
-def find_lines(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
-    """Line boxes (x0, y0, x1, y1) in page coordinates, top to bottom."""
+def find_lines(gray: np.ndarray, everything: bool = False) -> list[tuple[int, int, int, int]]:
+    """Line boxes (x0, y0, x1, y1) in page coordinates, top to bottom. `everything` also keeps short lines
+    and headlines: for reading a page rather than collecting clean training lines."""
     if gray.ndim == 3:
         gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY)
     h, w = gray.shape
@@ -127,7 +128,7 @@ def find_lines(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     blocks = _xycut(ink, lh, min_col_gap=0.7 * lh, min_row_gap=0.8 * lh)
     lines = []
     for x0, y0, x1, y1 in blocks:
-        if (x1 - x0) < 5 * lh or (y1 - y0) < 0.8 * lh:
+        if (x1 - x0) < (1.5 if everything else 5) * lh or (y1 - y0) < 0.8 * lh:
             continue
         if y1 - y0 <= 2.2 * lh:  # already a single line: pad it like split_lines does
             pad = max(3, int(round(0.25 * lh)))
@@ -138,11 +139,14 @@ def find_lines(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     cand = [b for b in lines if (b[2] - b[0]) >= 3 * (b[3] - b[1]) and (b[2] - b[0]) >= 5 * lh and (b[3] - b[1]) >= 0.8 * lh]
     if not cand:
         return []
+    lowest, highest = (0.5, 5.0) if everything else (0.6, 1.7)
     typical = float(np.median([b[3] - b[1] for b in cand]))
     boxes = []
+    if everything:  # the usual line height still comes from the clear lines
+        cand = [b for b in lines if (b[2] - b[0]) >= 1.5 * lh and (b[3] - b[1]) >= 0.8 * lh]
     for x0, y0, x1, y1 in cand:
         bh = y1 - y0
-        if not 0.6 * typical <= bh <= 1.7 * typical:
+        if not lowest * typical <= bh <= highest * typical:
             continue
         if not 0.03 <= ink[y0:y1, x0:x1].mean() <= 0.6:
             continue
@@ -222,7 +226,7 @@ def _columns(ink: np.ndarray, lh: float) -> list[tuple[int, int]]:
     return sorted(out)
 
 
-def _tracks(ink: np.ndarray, lh: float):
+def _tracks(ink: np.ndarray, lh: float, min_points: int = 3):
     """Text-line centre curves in a column: list of (poly coeffs, x_start, x_end), plus line spacing."""
     h, w = ink.shape
     prof = _smooth(ink.sum(1), lh / 3)
@@ -270,21 +274,21 @@ def _tracks(ink: np.ndarray, lh: float):
     tracks += open_
     out = []
     for t in tracks:
-        if len(t) < 3:
+        if len(t) < min_points:
             continue
         x = np.array([p[0] for p in t]); y = np.array([p[1] for p in t])
-        deg = 2 if len(t) >= 6 else 1
+        deg = 2 if len(t) >= 6 else 1 if len(t) >= 3 else 0
         out.append((np.polyfit(x, y, deg), float(x.min() - sw / 2), float(x.max() + sw / 2)))
     return out, spacing
 
 
-def book_line_images(gray: np.ndarray) -> list[tuple[np.ndarray, tuple[int, int, int, int]]]:
+def book_line_images(gray: np.ndarray, everything: bool = False) -> list[tuple[np.ndarray, tuple[int, int, int, int]]]:
     """Straightened line images of a book photo: [(image, (x0, y0, x1, y1) in deskewed page coords)].
 
     Deskew the page (angle with the sharpest row profile), split columns at empty bands or clear ink
     valleys, follow each text line's centre across its column (row-profile peaks in narrow slices,
     linked left to right, fitted with a quadratic), give every ink component to its nearest line,
-    and cut the line out along its curve with the other lines' ink blanked.
+    and cut the line out along its curve with the other lines' ink blanked. `everything` also keeps short lines.
     """
     h, w = gray.shape
     k = max(15, (min(h, w) // 25) | 1)
@@ -299,7 +303,7 @@ def book_line_images(gray: np.ndarray) -> list[tuple[np.ndarray, tuple[int, int,
     out = []
     for cx0, cx1 in _columns(ink, lh):
         col = ink[:, cx0:cx1]
-        tracks, spacing = _tracks(col, lh)
+        tracks, spacing = _tracks(col, lh, 2 if everything else 3)
         if not tracks:
             continue
         n, lab, stats, cents = cv2.connectedComponentsWithStats(col.astype(np.uint8), connectivity=8)
@@ -322,7 +326,7 @@ def book_line_images(gray: np.ndarray) -> list[tuple[np.ndarray, tuple[int, int,
             mask = np.isin(lab, members)
             ys, xs = np.nonzero(mask)
             xa, xb = int(xs.min()), int(xs.max()) + 1
-            if xb - xa < 5 * lh:
+            if xb - xa < (1.5 if everything else 5) * lh:
                 continue
             dy = ys - np.polyval(p, xs)
             top = int(np.floor(np.percentile(dy, 0.5))) - int(0.2 * lh)

@@ -34,20 +34,33 @@ class Recognizer:
             from .langhelp import LanguageHelper
             self.helper = LanguageHelper(helper, self.codec)
 
-    @torch.no_grad()
     def read_images(self, images: list[np.ndarray]) -> list[str]:
         """images: ink maps from pkocr.data.load_image (48 px high)."""
+        return [text for text, _ in self.read_with_confidence(images)]
+
+    @torch.no_grad()
+    def read_with_confidence(self, images: list[np.ndarray]) -> list[tuple[str, float]]:
+        """(text, confidence 0..1) per image. Confidence is how sure the model itself was of the letters it
+        saw (mean peak probability), before the language helper."""
         width = -(-max(im.shape[1] for im in images) // STRIDE) * STRIDE
         x = torch.zeros(len(images), 1, images[0].shape[0], width)
         for k, im in enumerate(images):
             x[k, 0, :, : im.shape[1]] = torch.from_numpy(im)
         logits = self.model(x.to(self.device))
         lengths = self.model.output_lengths(torch.tensor([im.shape[1] for im in images])).numpy()
+        peak, best = (v.cpu().numpy() for v in logits.float().softmax(-1).max(-1))
+        conf = []
+        for k, n in enumerate(lengths):
+            p, b = peak[:n, k], best[:n, k]
+            starts = np.flatnonzero(np.diff(b, prepend=0) != 0)  # one run of frames per letter
+            tops = [p[s:e].max() for s, e in zip(starts, [*starts[1:], n]) if b[s] != 0]
+            conf.append(float(np.mean(tops)) if tops else 0.0)
         if self.helper:
             lp = logits.float().log_softmax(-1).cpu().numpy()
-            return [visual_to_text(v) for v in self.helper.decode([lp[: n, k] for k, n in enumerate(lengths)])]
-        best = logits.argmax(-1).cpu().numpy()
-        return [visual_to_text(self.codec.decode_greedy(best[: lengths[k], k])) for k in range(len(images))]
+            visual = self.helper.decode([lp[: n, k] for k, n in enumerate(lengths)])
+        else:
+            visual = [self.codec.decode_greedy(best[: n, k]) for k, n in enumerate(lengths)]
+        return [(visual_to_text(v), c) for v, c in zip(visual, conf)]
 
     def read(self, path: str | Path) -> str:
         return self.read_images([load_image(Path(path))])[0]
