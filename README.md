@@ -87,6 +87,16 @@ python scripts/read_pages.py my_pages --out my_pages_text
 `my_pages` is a picture or a folder of pictures: book pages, newspaper pages or handwriting on ruled paper. Each page gives
 a `.txt` file in reading order and an `.html` file for proofreading, with doubtful words marked.
 
+To try one page at a time in the browser:
+
+```bash
+python scripts/try_pages.py
+```
+
+Then open http://localhost:8765 and drop a page on it. Each line shows its picture next to the text that was read. You can
+correct a line or flag it as wrong, and choose which model reads it. "Save for Claude" keeps the page and your notes in
+`data/checks/`.
+
 ### Read a line image
 
 ```python
