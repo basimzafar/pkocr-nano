@@ -21,16 +21,18 @@ no other model's output is used as training labels. Each run records where its w
 
 ## Results
 
-Best model: `crnn_v2_ft_hand4_001`. These lines were never used for training or for choosing settings. Lower is better.
+Best model: `crnn_v2_ft_hand5_001`. These lines were never used for training or for choosing settings. Lower is better.
 
 | Test lines | Lines | Characters wrong | with language helper | Words wrong | with language helper |
 |---|---|---|---|---|---|
-| UTRSet-Real, printed books | 2,073 | 7.28% | **6.42%** | 30.4% | **27.9%** |
-| The same lines made to look like phone photos | 2,073 | 11.36% | **9.63%** | 38.2% | **32.6%** |
-| UHWR, handwriting | 1,032 | 10.26% | **6.95%** | 36.1% | **23.6%** |
-| PUCIT-OHUL, handwriting | 907 | 14.54% | **11.10%** | 42.2% | **29.8%** |
+| UTRSet-Real, printed books | 2,073 | 7.20% | **6.37%** | 30.0% | **27.5%** |
+| The same lines made to look like phone photos | 2,073 | 11.37% | **9.62%** | 38.1% | **32.4%** |
+| UHWR, handwriting | 1,032 | 9.09% | **6.18%** | 32.6% | **21.6%** |
+| PUCIT-OHUL, handwriting | 907 | 12.82% | **9.83%** | 38.2% | **26.8%** |
 
-About 1-3% of the handwriting lines are left out because they contain characters the model has no class for.
+About 1-3% of the handwriting lines are left out because they contain characters the model has no class for. The
+language helper has its own settings for handwriting, chosen on handwriting validation lines; handwritten pages are
+read with them.
 
 ### Known limits
 
@@ -61,6 +63,7 @@ About 1-3% of the handwriting lines are left out because they contain characters
 | `crnn_v2_ft_hand1_001`, `hand2_001` | Drawn handwriting with known text, and readable parts of our own notebook pages |
 | `crnn_v2_ft_hand3_001` | Real handwriting typed by people (UHWR, PUCIT-OHUL) |
 | `crnn_v2_ft_hand4_001` | Our own pages read again by the best model for each kind |
+| `crnn_v2_ft_hand5_001` | Typed answers checked against the model (mismatched lines left out), rare letters shown more often, slanted lines |
 
 Each run starts from the best checkpoint of the one before it. Its settings are in `configs/`.
 

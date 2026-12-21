@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from pkocr.data import to_ink  # noqa: E402
 from pkocr.handlines import hand_line_images  # noqa: E402
+from pkocr.langhelp import HANDWRITING  # noqa: E402
 from pkocr.pagelines import book_line_images, find_lines  # noqa: E402
 from pkocr.progress import Bar, duration  # noqa: E402
 from pkocr.readingorder import book_order, reading_order, same_line  # noqa: E402
@@ -59,7 +60,8 @@ def cut(page: np.ndarray, kind: str) -> list[tuple[np.ndarray, tuple[int, int, i
     return [(gray[b:d, a:c], (a, b, c, d)) for a, b, c, d in find_lines(gray, everything=True)]
 
 
-def read_lines(reader: Recognizer, strips: list[np.ndarray], batch: int = 48, words: bool = False) -> list:
+def read_lines(reader: Recognizer, strips: list[np.ndarray], batch: int = 48, words: bool = False,
+               helper_weights: dict | None = None) -> list:
     """(text, confidence) per strip, and its words with their chance of being right if `words`."""
     read = reader.read_words if words else reader.read_with_confidence
     inks = [to_ink(s) for s in strips]
@@ -67,8 +69,22 @@ def read_lines(reader: Recognizer, strips: list[np.ndarray], batch: int = 48, wo
     order = sorted(range(len(inks)), key=lambda i: inks[i].shape[1])
     for k in range(0, len(order), batch):
         part = order[k: k + batch]
-        for i, r in zip(part, read([inks[i] for i in part])):
+        for i, r in zip(part, read([inks[i] for i in part], helper_weights)):
             out[i] = r
+    return out
+
+
+def spaced(text: str) -> str:
+    """A space after every full stop and question mark that runs into the next word: گیا۔نوری -> گیا۔ نوری."""
+    return re.sub(r"([۔؟])(?=[^\s۔؟.!:،؛\"'”“’‘)\]])", r"\1 ", text)
+
+
+def spaced_words(words: list[Word]) -> list[Word]:
+    """The same for the marked words of a line: a word with a full stop inside becomes two."""
+    out = []
+    for w in words:
+        parts = spaced(w.text).split(" ")
+        out += [w] if len(parts) == 1 else [Word(p, w.chance, w.other if k == 0 else None) for k, p in enumerate(parts)]
     return out
 
 
@@ -84,8 +100,17 @@ def read_page(reader: Recognizer, page: np.ndarray, kind: str = "auto"):
             best = (value, k, lines, got)
     _, kind, lines, got = best
     boxes = [b for _, b in lines]
-    marks = [w for _, _, w in read_lines(reader, [s for s, _ in lines], words=True)] if reader.helper else [[]] * len(lines)
-    if kind == "handwriting":
+    hand = kind == "handwriting"
+    if reader.helper:
+        # Handwritten pages: read again with the helper's own weights for handwriting, keeping those readings.
+        read = read_lines(reader, [s for s, _ in lines], words=True, helper_weights=HANDWRITING if hand else None)
+        marks = [w for _, _, w in read]
+        if hand:
+            got = [(spaced(t), c) for t, c, _ in read]
+            marks = [spaced_words(w) for w in marks]
+    else:
+        marks = [[]] * len(lines)
+    if hand:
         blocks = [list(range(len(lines)))]
     else:
         # Pictures and stains read badly: don't let them decide where the columns are.
@@ -155,7 +180,7 @@ def main() -> None:
     ap.add_argument("pages", help="a picture or a folder of pictures")
     ap.add_argument("--out", help="folder for the text (default: <pages>_text next to it)")
     ap.add_argument("--type", choices=("auto", *TYPES), default="auto")
-    ap.add_argument("--model", type=Path, default=ROOT / "runs/crnn_v2_ft_hand4_001/best.pt")
+    ap.add_argument("--model", type=Path, default=ROOT / "runs/crnn_v2_ft_hand5_001/best.pt")
     ap.add_argument("--helper", type=Path, default=ROOT / "data/language/v1.bin")
     ap.add_argument("--no-helper", action="store_true", help="read without the language helper")
     ap.add_argument("--again", action="store_true", help="read pages again that were read before")

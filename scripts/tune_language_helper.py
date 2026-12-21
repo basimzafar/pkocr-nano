@@ -67,7 +67,7 @@ def errors(lines, visuals) -> ErrorCounts:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", type=Path, default=ROOT / "runs/crnn_v2_ft_hand4_001/best.pt")
+    ap.add_argument("--model", type=Path, default=ROOT / "runs/crnn_v2_ft_hand5_001/best.pt")
     ap.add_argument("--helper", type=Path, default=ROOT / "data/language/v1.bin")
     ap.add_argument("--test", action="store_true")
     ap.add_argument("--handwriting", action="store_true", help="own weights for handwriting (see above)")

@@ -20,6 +20,10 @@ import numpy as np
 SOURCE = Path(__file__).with_name("langhelp.cpp")
 # Chosen on validation lines by scripts/tune_language_helper.py
 WEIGHTS = {"letters": 0.15, "words": 0.3, "per_letter": 1.4, "per_word": 0.375}
+# For handwritten pages: chosen on the handwriting validation lines alone (tune_language_helper.py --handwriting,
+# 2026-12-21, crnn_v2_ft_hand5_001). Test lines: UHWR 6.31 -> 6.18% characters wrong, PUCIT-OHUL 10.04 -> 9.83%.
+# It leaves out the space after a full stop, as the typed handwriting datasets often do: see read_pages.spaced.
+HANDWRITING = {"letters": 0.3, "words": 0.15, "per_letter": 2.2, "per_word": -2.375}
 TICK = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int)
 _lib = None
 

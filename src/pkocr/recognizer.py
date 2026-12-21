@@ -6,7 +6,7 @@
 
 With the language helper (better readings; see pkocr.langhelp):
 
-    rec = Recognizer("runs/crnn_v2_ft_hand4_001/best.pt", helper="data/language/v1.bin")
+    rec = Recognizer("runs/crnn_v2_ft_hand5_001/best.pt", helper="data/language/v1.bin")
 """
 
 from __future__ import annotations
@@ -57,25 +57,29 @@ class Recognizer:
             out.append((lp, self.codec.decode_greedy(best), peaks))
         return out
 
-    def read_with_confidence(self, images: list[np.ndarray]) -> list[tuple[str, float]]:
+    def read_with_confidence(self, images: list[np.ndarray], helper_weights: dict | None = None) -> list[tuple[str, float]]:
         """(text, confidence 0..1) per image. Confidence is how sure the model itself was of the letters it
-        saw (mean peak probability), before the language helper."""
+        saw (mean peak probability), before the language helper. `helper_weights`: other weights for the helper
+        than its own (langhelp.HANDWRITING for handwritten pages)."""
         looked = self._look(images)
-        visual = self.helper.decode([lp for lp, _, _ in looked]) if self.helper else [seen for _, seen, _ in looked]
+        visual = (self.helper.decode([lp for lp, _, _ in looked], **(helper_weights or {})) if self.helper
+                  else [seen for _, seen, _ in looked])
         return [(visual_to_text(v), float(np.mean(p)) if p else 0.0) for v, (_, _, p) in zip(visual, looked)]
 
-    def read_words(self, images: list[np.ndarray]) -> list[tuple[str, float, list[Word]]]:
+    def read_words(self, images: list[np.ndarray], helper_weights: dict | None = None) -> list[tuple[str, float, list[Word]]]:
         """(text, confidence, words in reading order with their chance of being right). Needs the helper."""
         return [(visual_to_text(visual), float(np.mean(p)) if p else 0.0, words_of(visual, rows, others))
-                for visual, rows, others, p in self.word_signs(images)]
+                for visual, rows, others, p in self.word_signs(images, helper_weights)]
 
-    def word_signs(self, images: list[np.ndarray]) -> list[tuple[str, np.ndarray, list[str | None], list[float]]]:
+    def word_signs(self, images: list[np.ndarray], helper_weights: dict | None = None
+                   ) -> list[tuple[str, np.ndarray, list[str | None], list[float]]]:
         """(best reading in visual order, signs per word, the other reading per word, letter peaks) per image."""
         looked = self._look(images)
         lps = [lp for lp, _, _ in looked]
         rereads = zip(*(self.helper.decode(lps, **w) for w in HELPERS))
+        best = self.helper.decode_several(lps, READINGS, **(helper_weights or {}))
         return [(readings[0][0], *signs(readings, again, seen, p, self.helper.word_count), p)
-                for readings, again, (_, seen, p) in zip(self.helper.decode_several(lps, READINGS), rereads, looked)]
+                for readings, again, (_, seen, p) in zip(best, rereads, looked)]
 
     def read(self, path: str | Path) -> str:
         return self.read_images([load_image(Path(path))])[0]
