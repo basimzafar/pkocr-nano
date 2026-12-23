@@ -1,0 +1,69 @@
+# Round 6 (scripts/train_round6.py): fine-tune crnn_v2_ft_hand5_001 on the style of our own handwritten pages.
+# - data/handwriting/kept_v3: stretches of the practice pages read by hand5 with the language helper's handwriting
+#   weights, kept only where every word is very likely right (word marks). Stretches with a word the helper put
+#   right are listed twice when such words proved right often enough: they teach the shapes the model alone
+#   misread (a tiny curl for ھ, dashes for dots).
+# - kept_v3 takes the share of kept_v2 and some of pseudo v4; the rest is as in hand5.
+# - 12,000 steps from a lower learning rate: hand5 levelled off after about 16,000 of its 20,000 steps.
+# The best checkpoint is chosen on the same validation lines as hand5; test splits and test pages are never used.
+# Don't edit a config that a logged run already used: copy it to a new version instead.
+
+seed: 12
+init_from: runs/crnn_v2_ft_hand5_001/best.pt
+
+data:
+  charset: configs/charset.txt
+  train_labels: data/synthetic/v2/labels.tsv
+  packed: data/synthetic/v2/packed
+  val_count: 5000
+  photo:
+    p: 0.4
+  slant:
+    p: 0.3
+  show_sources: true
+  real:
+    - labels: data/round5/uhwr.tsv
+      fraction: 0.22
+      val_every: 0
+      val_labels: data/handwriting/real_v1/uhwr_val.tsv
+    - labels: data/round5/ohul.tsv
+      fraction: 0.17
+      val_every: 0
+      val_labels: data/handwriting/real_v1/ohul_val.tsv
+    - labels: data/round5/print.tsv
+      fraction: 0.18
+      val_every: 0
+      val_labels: data/round5/print_val.tsv   # the same held-out books as before
+    - labels: data/pseudo/v4/labels.tsv
+      fraction: 0.15
+      val_every: 0
+    - labels: data/handwriting/kept_v3/labels.tsv
+      fraction: 0.10
+      val_every: 0
+    - labels: data/handwriting/drawn_v1/labels.tsv
+      fraction: 0.07
+      val_every: 200
+
+model:
+  channels: [64, 128, 256, 256, 512, 512]
+  lstm_hidden: 256
+  lstm_layers: 2
+  dropout: 0.2
+  width_stride: 2
+
+train:
+  batch_size: 64
+  max_pixels: 2000000
+  lr: 0.0002
+  min_lr: 0.00001
+  weight_decay: 0.0001
+  warmup_steps: 300
+  total_steps: 12000
+  grad_clip: 5.0
+  amp: true
+  num_workers: 5
+  contiguous_batches: true
+  log_every: 100
+  eval_every: 1000
+  eval_limit: 2000
+  save_every: 500

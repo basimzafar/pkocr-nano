@@ -46,6 +46,7 @@ _trial*/
 # language helper built by scripts/build_language_helper.py
 data/language/
 data/round5/
+data/round6/
 
 # Pages saved by scripts/try_pages.py for checking (never train on them)
 data/checks/
