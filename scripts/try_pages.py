@@ -35,7 +35,7 @@ from pkocr.recognizer import Recognizer  # noqa: E402
 from pkocr.wordmarks import CHECK, PROBABLY_WRONG  # noqa: E402
 
 HELPER = ROOT / "data/language/v1.bin"
-DEFAULT_MODEL = "crnn_v2_ft_hand5_001"
+DEFAULT_MODEL = "crnn_v2_ft_hand6_001"
 CHECKS = ROOT / "data/checks"
 KEEP = 20  # pages kept in memory so "Save for Claude" needs no second upload
 

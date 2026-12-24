@@ -6,7 +6,7 @@
 
 With the language helper (better readings; see pkocr.langhelp):
 
-    rec = Recognizer("runs/crnn_v2_ft_hand5_001/best.pt", helper="data/language/v1.bin")
+    rec = Recognizer("runs/crnn_v2_ft_hand6_001/best.pt", helper="data/language/v1.bin")
 """
 
 from __future__ import annotations

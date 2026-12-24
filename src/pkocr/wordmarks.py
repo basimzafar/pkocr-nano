@@ -20,9 +20,9 @@ from .codec import has_arabic, visual_to_text
 READINGS = 24       # close readings compared per line
 HELPERS = ({"letters": 0.0, "words": 0.0, "per_letter": 0.0, "per_word": 0.0},  # without the language helper
            {"letters": 0.3, "words": 0.6, "per_letter": 2.4})                   # with a stronger one
-# Constant, then one per sign, fitted on validation lines (2026-12-22, hand5 with data/language/v1.bin; handwriting
-# read with langhelp.HANDWRITING) by scripts/train_round6.py stage 1, as scripts/tune_word_marks.py does
-WEIGHTS = (-12.689, 0.265, -0.966, 1.295, -0.264, 0.09, -2.034, 0.23, 0.613, 0.84, 10.155, -0.004, 0.121, 1.736)
+# Constant, then one per sign, from scripts/tune_word_marks.py --fit-and-test (2026-12-24, hand6 with
+# data/language/v1.bin; handwriting read with langhelp.HANDWRITING)
+WEIGHTS = (-11.603, 0.264, -0.815, 1.373, -0.286, 0.084, -2.306, 0.235, 0.392, 0.774, 9.058, -0.007, 0.11, 1.713)
 PROBABLY_WRONG, CHECK = 0.5, 0.9  # words with a lower chance of being right get the strong / the light mark
 
 

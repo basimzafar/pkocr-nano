@@ -21,14 +21,14 @@ no other model's output is used as training labels. Each run records where its w
 
 ## Results
 
-Best model: `crnn_v2_ft_hand5_001`. These lines were never used for training or for choosing settings. Lower is better.
+Best model: `crnn_v2_ft_hand6_001`. These lines were never used for training or for choosing settings. Lower is better.
 
 | Test lines | Lines | Characters wrong | with language helper | Words wrong | with language helper |
 |---|---|---|---|---|---|
-| UTRSet-Real, printed books | 2,073 | 7.20% | **6.37%** | 30.0% | **27.5%** |
-| The same lines made to look like phone photos | 2,073 | 11.37% | **9.62%** | 38.1% | **32.4%** |
-| UHWR, handwriting | 1,032 | 9.09% | **6.18%** | 32.6% | **21.6%** |
-| PUCIT-OHUL, handwriting | 907 | 12.82% | **9.83%** | 38.2% | **26.8%** |
+| UTRSet-Real, printed books | 2,073 | 6.98% | **6.25%** | 29.3% | **27.4%** |
+| The same lines made to look like phone photos | 2,073 | 10.90% | **9.34%** | 36.9% | **32.1%** |
+| UHWR, handwriting | 1,032 | 8.66% | **6.05%** | 31.4% | **21.2%** |
+| PUCIT-OHUL, handwriting | 907 | 12.54% | **9.74%** | 37.4% | **26.6%** |
 
 About 1-3% of the handwriting lines are left out because they contain characters the model has no class for. The
 language helper has its own settings for handwriting, chosen on handwriting validation lines; handwritten pages are
@@ -64,6 +64,7 @@ read with them.
 | `crnn_v2_ft_hand3_001` | Real handwriting typed by people (UHWR, PUCIT-OHUL) |
 | `crnn_v2_ft_hand4_001` | Our own pages read again by the best model for each kind |
 | `crnn_v2_ft_hand5_001` | Typed answers checked against the model (mismatched lines left out), rare letters shown more often, slanted lines |
+| `crnn_v2_ft_hand6_001` | Parts of our own handwritten pages that the model and the language helper read with high confidence |
 
 Each run starts from the best checkpoint of the one before it. Its settings are in `configs/`.
 

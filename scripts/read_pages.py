@@ -180,7 +180,7 @@ def main() -> None:
     ap.add_argument("pages", help="a picture or a folder of pictures")
     ap.add_argument("--out", help="folder for the text (default: <pages>_text next to it)")
     ap.add_argument("--type", choices=("auto", *TYPES), default="auto")
-    ap.add_argument("--model", type=Path, default=ROOT / "runs/crnn_v2_ft_hand5_001/best.pt")
+    ap.add_argument("--model", type=Path, default=ROOT / "runs/crnn_v2_ft_hand6_001/best.pt")
     ap.add_argument("--helper", type=Path, default=ROOT / "data/language/v1.bin")
     ap.add_argument("--no-helper", action="store_true", help="read without the language helper")
     ap.add_argument("--again", action="store_true", help="read pages again that were read before")
