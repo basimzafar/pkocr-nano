@@ -8,7 +8,8 @@ For every page it writes
                   (orange: probably wrong, yellow: worth a check)
 
 The kind of page (book, newspaper, handwriting on ruled paper) is found by trying all three and keeping the
-one that reads best; --type skips that. Pages already read are skipped, so a stopped run can be repeated.
+one that reads best; --type skips that. A tilted page is also read straightened, keeping the better reading.
+Pages already read are skipped, so a stopped run can be repeated.
 Windows paths work with forward slashes (E:/folder). Pictures only: save PDF pages as images first.
 """
 
@@ -33,10 +34,13 @@ from pkocr.pagelines import book_line_images, find_lines  # noqa: E402
 from pkocr.progress import Bar, duration  # noqa: E402
 from pkocr.readingorder import book_order, reading_order, same_line  # noqa: E402
 from pkocr.recognizer import Recognizer  # noqa: E402
+from pkocr.tilt import page_tilt, turned  # noqa: E402
 from pkocr.wordmarks import CHECK, PROBABLY_WRONG, Word  # noqa: E402
 
 PICTURES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 TYPES = ("book", "newspaper", "handwriting")
+# Degrees of tilt from which a page is also read straightened
+LEVEL_FROM = {"book": 3.0, "newspaper": 0.3, "handwriting": 3.0}
 NO_TEXT = 0.60   # below this it is most likely a picture or a stain: left out of the .txt
 
 
@@ -90,9 +94,11 @@ def spaced_words(words: list[Word]) -> list[Word]:
 
 def read_page(reader: Recognizer, page: np.ndarray, kind: str = "auto"):
     """(kind, [stretches of a column: [(text, confidence, strip, box, words)]]), in reading order."""
-    best = None
-    for k in TYPES if kind == "auto" else (kind,):
-        lines = cut(page, k)
+    best, tilt = None, page_tilt(page)
+    kinds = TYPES if kind == "auto" else (kind,)
+    level = turned(page, tilt) if any(abs(tilt) >= LEVEL_FROM[k] for k in kinds) else None
+    for k, picture in [(k, p) for k in kinds for p in ((page, level) if abs(tilt) >= LEVEL_FROM[k] else (page,))]:
+        lines = cut(picture, k)
         got = read_lines(reader, [s for s, _ in lines])
         # letters read with confidence: a wrong line finder gives broken lines, which read badly
         value = sum(len(t) * max(0.0, c - 0.7) for t, c in got)
