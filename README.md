@@ -25,10 +25,10 @@ Best model: `crnn_v2_ft_hand6_001`. These lines were never used for training or 
 
 | Test lines | Lines | Characters wrong | with language helper | Words wrong | with language helper |
 |---|---|---|---|---|---|
-| UTRSet-Real, printed books | 2,073 | 6.98% | **6.25%** | 29.3% | **27.4%** |
-| The same lines made to look like phone photos | 2,073 | 10.90% | **9.34%** | 36.9% | **32.1%** |
-| UHWR, handwriting | 1,032 | 8.66% | **6.05%** | 31.4% | **21.2%** |
-| PUCIT-OHUL, handwriting | 907 | 12.54% | **9.74%** | 37.4% | **26.6%** |
+| UTRSet-Real, printed books | 2,073 | 6.98% | **6.15%** | 29.3% | **27.2%** |
+| The same lines made to look like phone photos | 2,073 | 10.90% | **9.19%** | 36.9% | **31.8%** |
+| UHWR, handwriting | 1,032 | 8.66% | **5.67%** | 31.4% | **20.0%** |
+| PUCIT-OHUL, handwriting | 907 | 12.54% | **9.38%** | 37.4% | **25.2%** |
 
 About 1-3% of the handwriting lines are left out because they contain characters the model has no class for. The
 language helper has its own settings for handwriting, chosen on handwriting validation lines; handwritten pages are

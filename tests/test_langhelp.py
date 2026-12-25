@@ -58,3 +58,11 @@ def test_close_call_goes_to_the_real_word_but_clear_letters_stay(helper):
 def test_missing_file_is_reported(helper, tmp_path):
     with pytest.raises(ValueError):
         LanguageHelper(tmp_path / "none.bin", helper.codec)
+
+
+def test_full_stops_stay_as_the_model_saw_them():
+    from pkocr.langhelp import keep_stops
+    assert keep_stops("ab، cd", "ab۔ cd") == "ab۔ cd"
+    assert keep_stops("ab۔ cd", "ab، cd") == "ab، cd"
+    assert keep_stops("abc، de، f", "abx۔ de، f") == "abc۔ de، f"  # letters stay the helper's
+    assert keep_stops("ab، cd", "ab cd") == "ab، cd"                # nothing seen there: the helper decides

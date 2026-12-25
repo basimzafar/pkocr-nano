@@ -22,7 +22,7 @@ HELPERS = ({"letters": 0.0, "words": 0.0, "per_letter": 0.0, "per_word": 0.0},  
            {"letters": 0.3, "words": 0.6, "per_letter": 2.4})                   # with a stronger one
 # Constant, then one per sign, from scripts/tune_word_marks.py --fit-and-test (2026-12-24, hand6 with
 # data/language/v1.bin; handwriting read with langhelp.HANDWRITING)
-WEIGHTS = (-11.603, 0.264, -0.815, 1.373, -0.286, 0.084, -2.306, 0.235, 0.392, 0.774, 9.058, -0.007, 0.11, 1.713)
+WEIGHTS = (-11.236, 0.275, -0.749, 0.994, -0.272, 0.066, -2.212, 0.242, 0.675, 0.799, 8.667, 0.017, 0.164, 1.428)
 PROBABLY_WRONG, CHECK = 0.5, 0.9  # words with a lower chance of being right get the strong / the light mark
 
 

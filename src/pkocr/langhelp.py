@@ -13,6 +13,7 @@ import ctypes
 import hashlib
 import os
 import subprocess
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -21,9 +22,10 @@ SOURCE = Path(__file__).with_name("langhelp.cpp")
 # Chosen on validation lines by scripts/tune_language_helper.py
 WEIGHTS = {"letters": 0.15, "words": 0.3, "per_letter": 1.4, "per_word": 0.375}
 # For handwritten pages: chosen on the handwriting validation lines alone (tune_language_helper.py --handwriting,
-# 2026-12-21, crnn_v2_ft_hand5_001). Test lines: UHWR 6.31 -> 6.18% characters wrong, PUCIT-OHUL 10.04 -> 9.83%.
+# 2026-12-24, crnn_v2_ft_hand6_001, with keep_stops). Test lines, against WEIGHTS: UHWR 6.05 -> 5.67% characters
+# wrong, PUCIT-OHUL 9.72 -> 9.38%.
 # It leaves out the space after a full stop, as the typed handwriting datasets often do: see read_pages.spaced.
-HANDWRITING = {"letters": 0.3, "words": 0.15, "per_letter": 2.2, "per_word": -2.375}
+HANDWRITING = {"letters": 0.375, "words": 0.15, "per_letter": 1.9, "per_word": -1.375}
 TICK = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int)
 _lib = None
 
@@ -54,6 +56,19 @@ def build(text: Path, out: Path, min_count=(1, 1, 1, 2, 2, 3, 3, 3), min_word=2,
     if code:
         raise RuntimeError(f"building the language helper failed (code {code})")
     tmp.replace(out)
+
+
+def keep_stops(reading: str, seen: str) -> str:
+    """`reading` with each full stop or comma as the model itself saw it (`seen`: its reading without the helper).
+    Our text collection has far more commas than full stops inside a line, so the helper turned full stops into
+    commas (UHWR validation lines: 161 of 454, the model alone 6)."""
+    if not any(c in reading for c in "۔،") or not any(c in seen for c in "۔،"):
+        return reading
+    out = list(reading)
+    a, b = reading.replace("،", "۔"), seen.replace("،", "۔")
+    for i, j, n in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        out[i: i + n] = seen[j: j + n]
+    return "".join(out)
 
 
 class LanguageHelper:
@@ -96,5 +111,6 @@ class LanguageHelper:
         library().lh_decode(self.handle, ptr(flat, f), ptr(frames, ctypes.c_int), len(frames), flat.shape[1], beam,
                             f(float(np.log(cut))), f(w["letters"]), f(w["words"]), f(w["per_letter"]), f(w["per_word"]),
                             os.cpu_count() or 4, keep, longest, ptr(out, ctypes.c_uint8), ptr(lengths, ctypes.c_int), ptr(score, f))
-        return [[("".join(self.codec.chars[c - 1] for c in row[:n]), float(s)) for row, n, s in zip(*line) if n >= 0]
-                for line in zip(out, lengths, score)]
+        seen = [self.codec.decode_greedy(x.argmax(-1)) for x in log_probs]
+        return [[(keep_stops("".join(self.codec.chars[c - 1] for c in row[:n]), look), float(s))
+                 for row, n, s in zip(*line) if n >= 0] for look, line in zip(seen, zip(out, lengths, score))]

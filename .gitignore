@@ -47,6 +47,7 @@ _trial*/
 data/language/
 data/round5/
 data/round6/
+data/round7/
 
 # Pages saved by scripts/try_pages.py for checking (never train on them)
 data/checks/
