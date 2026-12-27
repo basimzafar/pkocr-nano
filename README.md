@@ -19,6 +19,34 @@ no other model's output is used as training labels. Each run records where its w
 - **Little hand-typing:** synthetic lines, human-typed public datasets, and self-training on our own unlabelled pages.
 - **Complete pipeline:** line detection, data generation, training, self-training, scoring and tests.
 
+## Model at a glance
+
+| | |
+|---|---|
+| Model | `crnn_v2_ft_hand6_001`: CRNN (6 convolution stages, then a 2-layer bidirectional LSTM) trained with CTC loss |
+| Parameters | 8,535,156 (about 8.5 million) |
+| Weights file | 34 MB (17 MB in half precision); 103 MB with the training state needed to continue training |
+| Input | one text line, scaled to 48 px high, any width |
+| Characters | 179: Urdu and English letters, digits, punctuation |
+| Language helper | 617 MB of letter and word counts from about 226 million characters of our own text collection; no neural network |
+| Trained on | 3 million synthetic lines, UTRSet-Real (8,916 printed lines), UHWR and PUCIT-OHUL (about 24,000 handwritten lines), and our own unlabelled book, newspaper and notebook pages |
+| Training | from random weights on one RTX 3060 (12 GB); the base run took about 13 hours, each fine-tuning round 1-2 hours |
+| Weights published | No: the trained models are not in this repository (see [Data and licensing](#data-and-licensing)) |
+
+### Speed
+
+Measured on an RTX 3060 with a Ryzen 5 5600X, with the language helper, page type given:
+
+| Page | Lines per page | Time per page |
+|---|---|---|
+| Book page (phone photo) | about 25 | 0.5 s |
+| Handwritten notebook page (phone photo) | about 30 | 0.8 s |
+| Full newspaper page (large scan) | about 670 | 4-23 s, 10 s on average |
+
+One line takes about 3.5 ms on the GPU (5 ms with the language helper) and about 70 ms on the CPU alone. Finding
+the page type automatically tries all three ways and takes 2-5 times as long; tilted pages add a few seconds.
+Loading the model and the helper takes about 1.3 s, once.
+
 ## Results
 
 Best model: `crnn_v2_ft_hand6_001`. These lines were never used for training or for choosing settings. Lower is better.
@@ -68,6 +96,20 @@ read with them.
 
 Each run starts from the best checkpoint of the one before it. Its settings are in `configs/`.
 
+### Tried, and kept out
+
+These were tested on validation lines and then on the test lines, and gave no real gain over `crnn_v2_ft_hand6_001`:
+
+- **Another self-training round** (`crnn_v2_ft_hand7_001`, `scripts/train_round7.py`): a tie, within 0.1 points.
+- **Levelling each cut line** before reading: no gain; the model already copes with slanted lines.
+- **A whole-line text checker** (`scripts/line_checker.py`), a small network trained on our text to choose between
+  the helper's readings: no gain on print, 0.1 points on handwriting.
+- **Combining models** (`scripts/combine_models.py`): averaging the weights or the outputs of hand5, hand6 and hand7
+  gave at most 0.06 points.
+
+The right reading is often among the helper's best readings: choosing perfectly among them would bring printed books
+from 6.1% to about 4% characters wrong. Telling them apart needs more typed real lines or a larger model.
+
 ## Getting started
 
 Runs on Linux, or Windows with WSL2. Training needs an NVIDIA GPU. Full instructions: [docs/SETUP.md](docs/SETUP.md).
@@ -107,7 +149,7 @@ correct a line or flag it as wrong, and choose which model reads it. "Save for C
 ```python
 from pkocr.recognizer import Recognizer
 
-reader = Recognizer("runs/crnn_v2_ft_hand4_001/best.pt", helper="data/language/v1.bin")
+reader = Recognizer("runs/crnn_v2_ft_hand6_001/best.pt", helper="data/language/v1.bin")
 print(reader.read("line.png"))
 ```
 
@@ -126,8 +168,8 @@ python scripts/build_language_helper.py               # also needs the labelled 
 To continue a stopped training run, use `python scripts/train.py --run-dir runs/crnn_v2_001 --resume`.
 
 The later rounds each have one script, with instructions at the top of the file: `self_train.py`,
-`train_handwriting.py`, `train_handwriting_real.py` and `train_round4.py`. They show live progress and time left, and
-resume when run again.
+`train_handwriting.py`, `train_handwriting_real.py`, and `train_round4.py` to `train_round7.py`. They show live
+progress and time left, and resume when run again.
 
 ## Repository layout
 
