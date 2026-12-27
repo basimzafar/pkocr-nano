@@ -371,6 +371,8 @@ $("#save").onclick = async () => {
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):  # Urdu text on any console, also on Windows
+        stream.reconfigure(encoding="utf-8", errors="replace")
     global CHECKS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8765)

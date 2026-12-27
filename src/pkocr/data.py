@@ -66,9 +66,17 @@ def read_labels(path: Path) -> list[Line]:
     return lines
 
 
+def read_picture(path: Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | None:
+    """cv2.imread that also opens paths with non-English letters on Windows (None if it can't be read)."""
+    try:
+        return cv2.imdecode(np.fromfile(str(path), np.uint8), flags)
+    except (OSError, cv2.error):
+        return None
+
+
 def load_image(path: Path, height: int = HEIGHT) -> np.ndarray:
     """Grayscale image resized to `height`, as float32 ink map (1 = black ink, 0 = white paper)."""
-    img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    img = read_picture(path, cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise FileNotFoundError(path)
     return to_ink(img, height)

@@ -25,13 +25,13 @@ no other model's output is used as training labels. Each run records where its w
 |---|---|
 | Model | `crnn_v2_ft_hand6_001`: CRNN (6 convolution stages, then a 2-layer bidirectional LSTM) trained with CTC loss |
 | Parameters | 8,535,156 (about 8.5 million) |
-| Weights file | 34 MB (17 MB in half precision); 103 MB with the training state needed to continue training |
+| Weights file | 34 MB (17 MB in half precision) |
 | Input | one text line, scaled to 48 px high, any width |
 | Characters | 179: Urdu and English letters, digits, punctuation |
 | Language helper | 617 MB of letter and word counts from about 226 million characters of our own text collection; no neural network |
 | Trained on | 3 million synthetic lines, UTRSet-Real (8,916 printed lines), UHWR and PUCIT-OHUL (about 24,000 handwritten lines), and our own unlabelled book, newspaper and notebook pages |
 | Training | from random weights on one RTX 3060 (12 GB); the base run took about 13 hours, each fine-tuning round 1-2 hours |
-| Weights published | No: the trained models are not in this repository (see [Data and licensing](#data-and-licensing)) |
+| Weights published | Yes: the model and the language helper are attached to the [v1.0 release](https://github.com/basimzafar/pkocr-nano/releases/tag/v1.0); `scripts/download_models.py` puts them in place |
 
 ### Speed
 
@@ -112,7 +112,11 @@ from 6.1% to about 4% characters wrong. Telling them apart needs more typed real
 
 ## Getting started
 
-Runs on Linux, or Windows with WSL2. Training needs an NVIDIA GPU. Full instructions: [docs/SETUP.md](docs/SETUP.md).
+**To read pages on Linux, Windows or macOS, follow [docs/INSTALL.md](docs/INSTALL.md):** step-by-step installation
+for each system, downloading the model files, and how to run it. Everything, the language helper included, works on
+all three.
+
+Training needs Linux (or WSL2) and an NVIDIA GPU. Full instructions: [docs/SETUP.md](docs/SETUP.md).
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
@@ -124,7 +128,11 @@ pytest
 
 ### Read pages
 
-Trained models and the language helper file are too large for git, so this repository doesn't include them.
+The model and the language helper file are too large for git. Download them from the release first:
+
+```bash
+python scripts/download_models.py
+```
 
 ```bash
 python scripts/read_pages.py my_pages --out my_pages_text
@@ -185,7 +193,8 @@ PRD.md                goals, scope and rules of the project
 
 ## Data and licensing
 
-Not in this repository: trained models, datasets, page scans, fonts and text collections. The datasets (UTRSet-Real,
+Not in this repository: datasets, page scans, fonts and text collections. The trained model and the language
+helper are in the [v1.0 release](https://github.com/basimzafar/pkocr-nano/releases/tag/v1.0). The datasets (UTRSet-Real,
 UHWR, PUCIT-OHUL) belong to their authors and have their own terms, some of them non-commercial. Check those terms, or
 get permission, before using the datasets or models trained on them. Sources are listed in
 [docs/data_sources.md](docs/data_sources.md).

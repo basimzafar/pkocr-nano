@@ -4,7 +4,8 @@ to choose between close readings (CTC beam search). No neural network and no out
     lh = LanguageHelper("data/language/v1.bin", codec)
     visual = lh.decode([log_probs])     # log_probs: (frames, classes) numpy, natural log
 
-The counting and the search are in langhelp.cpp, compiled with g++ on first use.
+The counting and the search are in langhelp.cpp, compiled on first use: g++ on Linux, clang++ on macOS, and on
+Windows MinGW g++ or Microsoft's cl (or a ready-made copy from scripts/download_models.py).
 """
 
 from __future__ import annotations
@@ -12,7 +13,9 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
+import shutil
 import subprocess
+import sys
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -30,16 +33,73 @@ TICK = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int)
 _lib = None
 
 
+def _vs_compiler() -> list[str] | None:
+    """Microsoft's C++ compiler on Windows (Visual Studio or its free Build Tools), as a cmd prefix that sets it up."""
+    programs = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+    vswhere = programs / "Microsoft Visual Studio/Installer/vswhere.exe"
+    if not vswhere.exists():
+        return None
+    found = subprocess.run([str(vswhere), "-latest", "-products", "*", "-requires",
+                            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+                           capture_output=True, text=True).stdout.strip()
+    vcvars = Path(found) / "VC/Auxiliary/Build/vcvars64.bat" if found else None
+    return [str(vcvars)] if vcvars and vcvars.exists() else None
+
+
+def _compile(out: Path) -> None:
+    """Compile langhelp.cpp into `out` with whatever compiler this system has."""
+    src = str(SOURCE)
+    if sys.platform == "win32":
+        if shutil.which("g++"):  # MinGW / MSYS2
+            cmd = ["g++", "-O3", "-std=c++17", "-shared", "-static", src, "-o", str(out)]
+        elif vs := _vs_compiler():
+            objs = out.parent / f"obj_{os.getpid()}"
+            objs.mkdir(exist_ok=True)
+            cmd = f'call "{vs[0]}" >nul && cl /nologo /O2 /std:c++17 /EHsc /LD "{src}" /Fe:"{out}"'
+            r = subprocess.run(cmd, shell=True, capture_output=True, text=True, cwd=objs)  # objects go in objs
+            shutil.rmtree(objs, ignore_errors=True)
+            for extra in (".lib", ".exp"):
+                out.with_suffix(extra).unlink(missing_ok=True)
+            if r.returncode:
+                raise RuntimeError("compiling the language helper failed:\n" + r.stdout[-2000:])
+            return
+        else:
+            raise RuntimeError(NO_COMPILER)
+    elif sys.platform == "darwin":
+        cmd = ["clang++", "-O3", "-std=c++17", "-shared", "-fPIC", src, "-o", str(out)]
+    else:
+        cmd = ["g++", "-O3", "-march=native", "-std=c++17", "-fopenmp", "-shared", "-fPIC", src, "-o", str(out)]
+    if not shutil.which(cmd[0]):
+        raise RuntimeError(NO_COMPILER)
+    subprocess.run(cmd, check=True)
+
+
+NO_COMPILER = ("The language helper needs to be compiled once, and no C++ compiler was found. "
+               "Windows: run  python scripts/download_models.py  (it downloads a ready-made copy), or install the "
+               "free Visual Studio Build Tools with 'Desktop development with C++'. "
+               "macOS: run  xcode-select --install.  Linux: install g++ (Ubuntu: sudo apt install build-essential). "
+               "Or read without the helper (--no-helper).")
+SUFFIX = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
+
+
+def library_name() -> str:
+    """File name of the compiled helper for this source and this system."""
+    source = SOURCE.read_bytes().replace(b"\r\n", b"\n")  # the same name whatever line endings git gave the file
+    return f"langhelp_{hashlib.sha1(source).hexdigest()[:12]}{SUFFIX}"
+
+
+def cache_dir() -> Path:
+    return Path(os.environ.get("PKOCR_CACHE", Path.home() / ".cache/pkocr"))
+
+
 def library():
     global _lib
     if _lib is None:
-        cache = Path(os.environ.get("PKOCR_CACHE", Path.home() / ".cache/pkocr"))
-        so = cache / f"langhelp_{hashlib.sha1(SOURCE.read_bytes()).hexdigest()[:12]}.so"
+        so = cache_dir() / library_name()
         if not so.exists():
-            cache.mkdir(parents=True, exist_ok=True)
-            tmp = so.with_suffix(f".{os.getpid()}.tmp")
-            subprocess.run(["g++", "-O3", "-march=native", "-std=c++17", "-fopenmp", "-shared", "-fPIC", str(SOURCE),
-                            "-o", str(tmp)], check=True)
+            so.parent.mkdir(parents=True, exist_ok=True)
+            tmp = so.with_name(f"{so.stem}_{os.getpid()}_tmp{SUFFIX}")
+            _compile(tmp)
             tmp.replace(so)
         _lib = ctypes.CDLL(str(so))
         _lib.lh_open.restype = ctypes.c_void_p

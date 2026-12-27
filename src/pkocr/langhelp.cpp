@@ -1,21 +1,80 @@
 // Language helper: counts of character runs and words from our own text, and a CTC beam search that uses them.
 // Compiled on first use by pkocr/langhelp.py. Text is in visual order, one byte per character (class index
 // from the codec, 1..255), lines separated by 0 and padded with a space on each side.
+// Builds with g++ (Linux, MinGW), clang++ (macOS) and Microsoft's cl (Windows).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
-#include <parallel/algorithm>
-#include <sys/mman.h>
-#include <sys/stat.h>
 #include <thread>
 #include <atomic>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#define API extern "C" __declspec(dllexport)
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#define API extern "C"
+#endif
+#if defined(__GLIBCXX__) && defined(_OPENMP)  // GNU's parallel sort: only speeds up building the helper
+#include <parallel/algorithm>
+#define SORT(a, b) __gnu_parallel::sort(a, b)
+#else
+#define SORT(a, b) std::sort(a, b)
+#endif
 #include <unordered_map>
 #include <vector>
 typedef uint64_t u64; typedef uint32_t u32; typedef uint8_t u8;
+
+// A whole file mapped into memory, read only.
+struct Mapped {
+    const u8* data = nullptr; u64 size = 0;
+#ifdef _WIN32
+    HANDLE file = INVALID_HANDLE_VALUE, map = nullptr;
+#endif
+};
+static bool map_file(const char* path, Mapped& m) {  // path: UTF-8
+#ifdef _WIN32
+    wchar_t wide[4096];
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, 4096)) return false;
+    m.file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (m.file == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER n; if (!GetFileSizeEx(m.file, &n) || n.QuadPart == 0) { CloseHandle(m.file); return false; }
+    m.size = (u64)n.QuadPart;
+    m.map = CreateFileMappingW(m.file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    if (!m.map) { CloseHandle(m.file); return false; }
+    m.data = (const u8*)MapViewOfFile(m.map, FILE_MAP_READ, 0, 0, 0);
+    if (!m.data) { CloseHandle(m.map); CloseHandle(m.file); return false; }
+    return true;
+#else
+    int fd = open(path, O_RDONLY); struct stat st;
+    if (fd < 0 || fstat(fd, &st) || st.st_size == 0) { if (fd >= 0) close(fd); return false; }
+    void* d = mmap(0, st.st_size, PROT_READ, MAP_SHARED, fd, 0); close(fd);
+    if (d == MAP_FAILED) return false;
+    m.data = (const u8*)d; m.size = st.st_size; return true;
+#endif
+}
+static void unmap_file(Mapped& m) {
+    if (!m.data) return;
+#ifdef _WIN32
+    UnmapViewOfFile(m.data); CloseHandle(m.map); CloseHandle(m.file);
+#else
+    munmap((void*)m.data, m.size);
+#endif
+    m.data = nullptr;
+}
+static u64 file_pos(FILE* f) {
+#ifdef _WIN32
+    return (u64)_ftelli64(f);
+#else
+    return (u64)ftello(f);
+#endif
+}
 
 static const int ORDER = 8;            // characters per run: 8 bytes fit one 64-bit key exactly
 static const int TABLES = ORDER + 2;   // [0..7] runs of 1..8 characters, [8] words, [9] word pairs
@@ -32,14 +91,14 @@ static void write_table(FILE* f, Header& h, int t, const std::vector<Entry>& es)
     u64 cap = 16; while (cap * 0.65 < es.size()) cap = cap + cap / 4 + 1;
     std::vector<Entry> tab(cap, Entry{0, 0, 0});
     for (auto& e : es) { u64 i = mix(e.key) % cap; while (tab[i].count) i = i + 1 == cap ? 0 : i + 1; tab[i] = e; }
-    h.size[t] = cap; h.offset[t] = ftell(f);
+    h.size[t] = cap; h.offset[t] = file_pos(f);
     fwrite(tab.data(), sizeof(Entry), cap, f);
 }
 
-extern "C" int lh_build(const char* text_path, const char* out_path, const int* min_count, int min_word, int min_pair,
+API int lh_build(const char* text_path, const char* out_path, const int* min_count, int min_word, int min_pair,
                         void (*tick)(int, int)) {
-    int fd = open(text_path, O_RDONLY); struct stat st; if (fd < 0 || fstat(fd, &st)) return 1;
-    const u8* s = (const u8*)mmap(0, st.st_size, PROT_READ, MAP_SHARED, fd, 0); u64 n = st.st_size;
+    Mapped text; if (!map_file(text_path, text)) return 1;
+    const u8* s = text.data; u64 n = text.size;
     u8 space = s[0];
     FILE* f = fopen(out_path, "wb"); if (!f) return 2;
     Header h; memset(&h, 0, sizeof h); h.magic = MAGIC; fwrite(&h, sizeof h, 1, f);
@@ -52,7 +111,7 @@ extern "C" int lh_build(const char* text_path, const char* out_path, const int* 
             k = ((k << 8) | s[i]) & mask; if (++have >= o) keys.push_back(k);
         }
         if (o == 1) h.chars = keys.size();
-        __gnu_parallel::sort(keys.begin(), keys.end(), __gnu_parallel::balanced_quicksort_tag());
+        SORT(keys.begin(), keys.end());
         std::vector<Entry> es; next.clear(); size_t c = 0;
         for (u64 i = 0; i < keys.size();) {
             u64 j = i; while (j < keys.size() && keys[j] == keys[i]) j++;
@@ -76,7 +135,7 @@ extern "C" int lh_build(const char* text_path, const char* out_path, const int* 
             if (!s[i]) prev = 0;
         }
         h.words = ws.size();
-        __gnu_parallel::sort(ws.begin(), ws.end()); __gnu_parallel::sort(ps.begin(), ps.end());
+        SORT(ws.begin(), ws.end()); SORT(ps.begin(), ps.end());
         std::vector<Entry> es; std::vector<std::pair<u64, u32>> follow;
         for (u64 i = 0; i < ps.size();) {
             u64 j = i; while (j < ps.size() && ps[j] == ps[i]) j++;
@@ -99,11 +158,11 @@ extern "C" int lh_build(const char* text_path, const char* out_path, const int* 
         tick(ORDER + 1, ORDER + 1);
     }
     rewind(f); fwrite(&h, sizeof h, 1, f);
-    int bad = ferror(f); fclose(f); munmap((void*)s, n); close(fd); return bad ? 3 : 0;
+    int bad = ferror(f); fclose(f); unmap_file(text); return bad ? 3 : 0;
 }
 
 struct LM {
-    Header h; const u8* base; u64 bytes; int space;
+    Header h; Mapped file; const u8* base; int space;
     const Entry* find(int t, u64 key) const {
         const Entry* tab = (const Entry*)(base + h.offset[t]); u64 cap = h.size[t], i = mix(key) % cap;
         while (tab[i].count) { if (tab[i].key == key) return &tab[i]; i = i + 1 == cap ? 0 : i + 1; }
@@ -131,22 +190,21 @@ struct LM {
     }
 };
 
-extern "C" void* lh_open(const char* path, int space) {
-    int fd = open(path, O_RDONLY); struct stat st; if (fd < 0 || fstat(fd, &st) || (u64)st.st_size < sizeof(Header)) return nullptr;
-    LM* lm = new LM; lm->bytes = st.st_size; lm->space = space;
-    lm->base = (const u8*)mmap(0, st.st_size, PROT_READ, MAP_SHARED, fd, 0); close(fd);
-    memcpy(&lm->h, lm->base, sizeof(Header));
-    if (lm->base == MAP_FAILED || lm->h.magic != MAGIC) { delete lm; return nullptr; }
+API void* lh_open(const char* path, int space) {
+    LM* lm = new LM; lm->space = space;
+    if (!map_file(path, lm->file) || lm->file.size < sizeof(Header)) { unmap_file(lm->file); delete lm; return nullptr; }
+    lm->base = lm->file.data; memcpy(&lm->h, lm->base, sizeof(Header));
+    if (lm->h.magic != MAGIC) { unmap_file(lm->file); delete lm; return nullptr; }
     return lm;
 }
-extern "C" void lh_close(void* p) { LM* lm = (LM*)p; munmap((void*)lm->base, lm->bytes); delete lm; }
-extern "C" float lh_text_score(void* p, const u8* s, int n) {  // mean log P per character, for tests
+API void lh_close(void* p) { LM* lm = (LM*)p; unmap_file(lm->file); delete lm; }
+API float lh_text_score(void* p, const u8* s, int n) {  // mean log P per character, for tests
     LM* lm = (LM*)p; u64 hist = lm->space; int have = 1; double t = 0;
     for (int i = 0; i < n; i++) { t += lm->chr(hist, have, s[i]); hist = (hist << 8) | s[i]; have++; }
     return (float)(t / std::max(n, 1));
 }
 
-extern "C" u32 lh_word_count(void* p, const u8* s, int n) {  // how often the word is in our text (0: rare or never)
+API u32 lh_word_count(void* p, const u8* s, int n) {  // how often the word is in our text (0: rare or never)
     u64 w = WORD0; for (int i = 0; i < n; i++) w = word_step(w, s[i]);
     const Entry* e = ((LM*)p)->find(8, w); return e ? e->count : 0;
 }
@@ -207,7 +265,7 @@ static void decode(const LM& lm, const float* lp, int T, int C, int beam, float 
 }
 
 // lp: all lines' log-probabilities one after another (T[i] x C each); out: `keep` readings of max_len bytes per line.
-extern "C" void lh_decode(void* p, const float* lp, const int* T, int lines, int C, int beam, float cut, float a, float w,
+API void lh_decode(void* p, const float* lp, const int* T, int lines, int C, int beam, float cut, float a, float w,
                           float b, float wb, int threads, int keep, int max_len, u8* out, int* out_len, float* score) {
     std::vector<u64> at(lines + 1, 0); for (int i = 0; i < lines; i++) at[i + 1] = at[i] + (u64)T[i] * C;
     std::atomic<int> next(0); std::vector<std::thread> ts;

@@ -27,7 +27,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from pkocr.data import to_ink  # noqa: E402
+from pkocr.data import read_picture, to_ink  # noqa: E402
 from pkocr.handlines import hand_line_images  # noqa: E402
 from pkocr.langhelp import HANDWRITING  # noqa: E402
 from pkocr.pagelines import book_line_images, find_lines  # noqa: E402
@@ -182,6 +182,8 @@ small{{color:#555}}</style><h1 dir="auto">{html.escape(title)}</h1>
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):  # Urdu text on any console, also on Windows
+        stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pages", help="a picture or a folder of pictures")
     ap.add_argument("--out", help="folder for the text (default: <pages>_text next to it)")
@@ -210,7 +212,7 @@ def main() -> None:
     t0, bad, look, words, total, failed = time.time(), 0, 0, 0, 0, []
     bar = Bar("reading pages", len(todo), "pages", plain_every=10)
     for n, (path, name) in enumerate(todo, 1):
-        page = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        page = read_picture(path)
         kind, blocks = read_page(reader, page, args.type) if page is not None else ("", [])
         lines = [x for b in blocks for x in b if x[1] >= NO_TEXT and x[0].strip()]
         if not lines:
