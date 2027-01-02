@@ -123,6 +123,9 @@ def main() -> None:
                 entries.append((e.inode(), f"images/{d.name}/{e.name}"))
         prog.update(k + 1)
     prog.done(len(dirs))
+    for e in os.scandir(root / "images"):  # pictures directly in images/ (scripts/import_arabic.py)
+        if e.name.endswith(".png") and e.is_file():
+            entries.append((e.inode(), f"images/{e.name}"))
     entries.sort()
     missing = set(row_of) - {p for _, p in entries}
     if missing:

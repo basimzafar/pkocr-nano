@@ -29,8 +29,10 @@ URDU_PUNCT = list("۔،؟؛٪")
 LATIN = _rng(0x21, 0x7E)            # printable ASCII except space
 EXTRA = list("«»‘’“”–—…•")
 SPACE = [" "]
+# Added 2027-01 for Arabic (appended: the classes above keep their numbers).
+ARABIC = list("\u064a\u0629\u0647\u0643\u0649") + _rng(0x0660, 0x0669)  # ي ة ه ك ى, ٠-٩
 
-ALL = SPACE + URDU_LETTERS + URDU_DIACRITICS + URDU_DIGITS + URDU_PUNCT + LATIN + EXTRA
+ALL = SPACE + URDU_LETTERS + URDU_DIACRITICS + URDU_DIGITS + URDU_PUNCT + LATIN + EXTRA + ARABIC
 
 
 def describe(ch: str) -> str:

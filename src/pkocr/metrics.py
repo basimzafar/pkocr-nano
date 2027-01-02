@@ -5,6 +5,8 @@ so long lines count more than short ones (the standard way OCR papers report it)
 Texts are compared in logical (reading) order after pkocr.textnorm.normalize.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Iterable, Sequence
 
@@ -32,8 +34,9 @@ class ErrorCounts:
     words: int = 0
     lines: int = 0
 
-    def add(self, reference: str, prediction: str) -> None:
-        ref, hyp = normalize(reference), normalize(prediction)
+    def add(self, reference: str, prediction: str, script: str | None = None) -> None:
+        """`script`: the line's script; "arabic" lines keep their own letters (see pkocr.textnorm)."""
+        ref, hyp = normalize(reference, script), normalize(prediction, script)
         self.char_errors += edit_distance(ref, hyp)
         self.chars += len(ref)
         ref_w, hyp_w = ref.split(), hyp.split()

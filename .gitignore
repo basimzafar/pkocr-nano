@@ -52,3 +52,7 @@ data/linechecker/
 
 # Pages saved by scripts/try_pages.py for checking (never train on them)
 data/checks/
+
+# Arabic lines made from the Arabic collections (scripts/import_arabic.py); licensed separately
+data/arabic/
+data/round_arabic/

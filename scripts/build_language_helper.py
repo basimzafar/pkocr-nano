@@ -1,11 +1,14 @@
 """Build the language helper (pkocr.langhelp) from our own text collection, data/corpus.
 
     python scripts/build_language_helper.py
+    python scripts/build_language_helper.py --arabic data/corpus/ar.txt --out data/language/v2.bin   # with Arabic
 
 Sentences that share 6 words in a row with any validation or test line are left out, so scores stay honest.
 The typed lines of the handwriting sets are not counted: several writers copied the same passages, so they
 hold parts of the validation and test text (about 4 points of false gain when tried, 2026-12-19).
 """
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -43,13 +46,14 @@ def utr_split(every: int = 10):
     return [ln for ln in lines if book(ln) not in held], [ln for ln in lines if book(ln) in held]
 
 
-def encode(lines: list[str]) -> tuple[bytes, int]:
+def encode(job: tuple[list[str], str | None]) -> tuple[bytes, int]:
+    lines, script = job
     out, dropped, index, sp = bytearray(), 0, _s["index"], _s["index"][" "]
     for raw in lines:
-        text = normalize(raw)
+        text = normalize(raw, script)
         if not text:
             continue
-        if any(r in _s["banned"] for r in runs_of_words(text)):
+        if text in _s["held_lines"] or any(r in _s["banned"] for r in runs_of_words(text)):
             dropped += 1
             continue
         codes = [index.get(c) for c in to_visual(text, rtl=has_arabic(text))]
@@ -60,39 +64,48 @@ def encode(lines: list[str]) -> tuple[bytes, int]:
     return bytes(out), dropped
 
 
-def chunks(path: Path, every: int, size: int = 4000):
+def chunks(path: Path, every: int, script: str | None = None, size: int = 4000):
     part = []
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f):
             if n % every == 0:
                 part.append(line)
                 if len(part) == size:
-                    yield part
+                    yield part, script
                     part = []
-    yield part
+    yield part, script
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=ROOT / "data/language/v1.bin")
     ap.add_argument("--english-every", type=int, default=8, help="use every Nth English line")
+    ap.add_argument("--arabic", type=Path, help="Arabic text, one line each (from scripts/train_arabic.py)")
     args = ap.parse_args()
     t0 = time.time()
     held = utr_split()[1] + read_labels(ROOT / UTR / "test/labels.tsv")
     for s in ("uhwr_val", "uhwr_test", "ohul_val", "ohul_test"):
         held += read_labels(ROOT / HAND / f"{s}.tsv")
+    if args.arabic:  # the Arabic check and test lines
+        for s in ("printed/val", "printed/test", "handwritten/val", "handwritten/test"):
+            held += read_labels(ROOT / f"data/arabic/{s}.tsv")
     _s["index"] = Codec.from_file().index
-    _s["banned"] = {r for ln in held for r in runs_of_words(normalize(ln.text))}
+    _s["banned"] = {r for ln in held for r in runs_of_words(normalize(ln.text, ln.script))}
+    _s["held_lines"] = {normalize(ln.text, ln.script) for ln in held}  # short lines have no run of 6 words
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     text_file = args.out.with_suffix(".text")
-    jobs = [(ROOT / "data/corpus/ur.txt", 1), (ROOT / "data/corpus/en.txt", args.english_every)]
+    jobs = [(ROOT / "data/corpus/ur.txt", 1, None), (ROOT / "data/corpus/en.txt", args.english_every, None)]
     total = 1_757_300 // 4000 + 3_518_903 // args.english_every // 4000 + 2
+    if args.arabic:
+        jobs.append((args.arabic, 1, "arabic"))
+        with open(args.arabic, encoding="utf-8") as f:
+            total += sum(1 for _ in f) // 4000 + 1
     dropped, bar = 0, Bar("preparing the text", total, "parts")
     with mp.get_context("fork").Pool() as pool, open(text_file, "wb") as f:
         done = 0
-        for path, every in jobs:
-            for b, d in pool.imap(encode, chunks(path, every)):
+        for path, every, script in jobs:
+            for b, d in pool.imap(encode, chunks(path, every, script)):
                 f.write(b)
                 dropped += d
                 done += 1
@@ -102,7 +115,8 @@ def main() -> None:
     bar = Bar("counting letters and words", 9, "steps")
     build(text_file, args.out, on_step=lambda a, _: bar.update(a))
     bar.finish(f"{args.out.stat().st_size / 1e6:,.0f} MB -> {args.out}")
-    info = {"characters": text_file.stat().st_size, "left_out": dropped, "english_every": args.english_every}
+    info = {"characters": text_file.stat().st_size, "left_out": dropped, "english_every": args.english_every,
+            "arabic": str(args.arabic) if args.arabic else None}
     args.out.with_suffix(".json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     text_file.unlink()
     print(f"Done in {duration(time.time() - t0)}.")

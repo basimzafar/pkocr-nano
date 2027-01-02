@@ -1,0 +1,78 @@
+# Arabic round (scripts/train_arabic.py): hand6 learns to read Arabic as well as Urdu and English.
+# - 15 characters appended to the alphabet (ي ة ه ك ى and the Arabic-Indic digits ٠-٩). Each starts as a copy of
+#   the Urdu character it looks like (pkocr.training.grow_output), so hand6's reading of Urdu is kept at the start.
+# - data/arabic/printed: computer-made Arabic Wikipedia lines in 15 typefaces (printed_500k, CC BY-SA 4.0).
+# - data/arabic/handwritten: real handwritten Arabic lines (AMIDDA: manuscripts and modern handwriting).
+# - The Urdu and English material of hand6 stays in the mix at a smaller share, so they aren't forgotten.
+# The best checkpoint is chosen on the validation lines of every set (Urdu and Arabic); test splits are never used.
+# Don't edit a config that a logged run already used: copy it to a new version instead.
+
+seed: 21
+init_from: runs/crnn_v2_ft_hand6_001/best.pt
+
+data:
+  charset: configs/charset.txt
+  train_labels: data/synthetic/v2/labels.tsv
+  packed: data/synthetic/v2/packed
+  val_count: 5000
+  photo:
+    p: 0.4
+  slant:
+    p: 0.3
+  show_sources: true
+  real:
+    - labels: data/arabic/printed/train.tsv
+      packed: data/arabic/printed/packed
+      fraction: 0.20
+      val_every: 0
+      val_labels: data/arabic/printed/val.tsv
+    - labels: data/arabic/handwritten/train.tsv
+      packed: data/arabic/handwritten/packed
+      fraction: 0.16
+      val_every: 0
+      val_labels: data/arabic/handwritten/val.tsv
+    - labels: data/round5/uhwr.tsv
+      fraction: 0.14
+      val_every: 0
+      val_labels: data/handwriting/real_v1/uhwr_val.tsv
+    - labels: data/round5/ohul.tsv
+      fraction: 0.10
+      val_every: 0
+      val_labels: data/handwriting/real_v1/ohul_val.tsv
+    - labels: data/round5/print.tsv
+      fraction: 0.11
+      val_every: 0
+      val_labels: data/round5/print_val.tsv   # the same held-out books as before
+    - labels: data/pseudo/v4/labels.tsv
+      fraction: 0.09
+      val_every: 0
+    - labels: data/handwriting/kept_v3/labels.tsv
+      fraction: 0.06
+      val_every: 0
+    - labels: data/handwriting/drawn_v1/labels.tsv
+      fraction: 0.04
+      val_every: 200
+
+model:
+  channels: [64, 128, 256, 256, 512, 512]
+  lstm_hidden: 256
+  lstm_layers: 2
+  dropout: 0.2
+  width_stride: 2
+
+train:
+  batch_size: 64
+  max_pixels: 2000000
+  lr: 0.0003
+  min_lr: 0.00001
+  weight_decay: 0.0001
+  warmup_steps: 500
+  total_steps: 30000
+  grad_clip: 5.0
+  amp: true
+  num_workers: 5
+  contiguous_batches: true
+  log_every: 100
+  eval_every: 2000
+  eval_limit: 2000
+  save_every: 500

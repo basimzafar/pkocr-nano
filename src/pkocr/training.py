@@ -59,6 +59,31 @@ def git_commit() -> str:
         return "unknown"
 
 
+# A new character's output starts as a copy of the character it looks like (then training tells them apart).
+LOOKS_LIKE = {"\u064A": "\u06CC", "\u0649": "\u06CC", "\u0643": "\u06A9", "\u0647": "\u06C1",
+              "\u0629": "\u06C3", **{chr(0x0660 + i): chr(0x06F0 + i) for i in range(10)}}
+
+
+def grow_output(old: dict, new: dict, n_old: int, twins: list, old_index: dict) -> dict:
+    """Old weights for a model with more output classes: tensors whose first dimension is the class count
+    (the output layer) are widened; the new rows copy their twin's row (or stay as freshly initialised)."""
+    out = {}
+    for k, v in old.items():
+        target = new[k]
+        if v.shape == target.shape:
+            out[k] = v
+            continue
+        if v.dim() == 0 or v.shape[0] != n_old or v.shape[1:] != target.shape[1:]:
+            raise SystemExit(f"init_from: cannot grow {k} from {tuple(v.shape)} to {tuple(target.shape)}")
+        grown = target.clone()
+        grown[:n_old] = v
+        for j, twin in enumerate(twins):
+            if twin in old_index:  # a lower bias: the model keeps its old reading until training moves it
+                grown[n_old + j] = v[old_index[twin]] - (2.0 if k.endswith("bias") else 0.0)
+        out[k] = grown
+    return out
+
+
 def build_model(cfg: dict, codec: Codec) -> CRNN:
     m = cfg["model"]
     return CRNN(codec.num_classes, tuple(m["channels"]), m["lstm_hidden"], m["lstm_layers"], m["dropout"],
@@ -113,12 +138,12 @@ def evaluate(model: CRNN, dataset: LineDataset, codec: Codec, device: torch.devi
             ln = dataset.lines[i]
             visual = codec.decode_greedy(best[: lengths[k], k])
             text = visual_to_text(visual)
-            groups["all"].add(ln.text, text)
-            groups["all_order_adjusted"].add(visual_to_text(ln.visual), text)
-            groups["visual_order"].add(ln.visual, visual)
+            groups["all"].add(ln.text, text, ln.script)
+            groups["all_order_adjusted"].add(visual_to_text(ln.visual), text, ln.script)
+            groups["visual_order"].add(ln.visual, visual, ln.script)
             for key in (f"script={ln.script}", f"source={ln.meta['source']}" if "source" in ln.meta else None):
                 if key:
-                    groups.setdefault(key, ErrorCounts()).add(ln.text, text)
+                    groups.setdefault(key, ErrorCounts()).add(ln.text, text, ln.script)
             records.append({"image": str(ln.image), "script": ln.script, "reference": ln.text, "prediction": text})
     model.train()
     return {"summary": {k: {"lines": c.lines, "cer": c.cer, "wer": c.wer} for k, c in groups.items()}, "lines": records}
@@ -163,9 +188,17 @@ class Trainer:
             book = lambda ln: ln.image.name.split("_")[0]  # noqa: E731
             books = sorted({book(ln) for ln in real_lines})
             val_books = set(books[::real["val_every"]]) if real.get("val_every") else set()
+            # packed (optional): the set's pictures packed by scripts/pack_dataset.py (needed on a hard disk
+            # for large sets: 500,000 separate files read in random order would keep training waiting)
+            packed = PackedImages(ROOT / real["packed"], ROOT / real["labels"]) if real.get("packed") else None
+            if packed and val_books:
+                raise SystemExit(f"{real['labels']}: a packed set can't hold out books (use val_labels)")
             self.real_sets.append((LineDataset([ln for ln in real_lines if book(ln) not in val_books], self.codec,
-                                               photo=cfg["data"].get("photo"), slant=cfg["data"].get("slant")),
+                                               packed=packed, photo=cfg["data"].get("photo"),
+                                               slant=cfg["data"].get("slant")),
                                    real["fraction"]))
+            if packed:
+                self.real_sets[-1][0].release_lines()
             val_lines += [ln for ln in real_lines if book(ln) in val_books]
             print(f"real lines {real['labels']}: {len(self.real_sets[-1][0]):,} train, "
                   f"{len(real_lines) - len(self.real_sets[-1][0]):,} validation ({len(val_books)} of {len(books)} books held out)")
@@ -204,8 +237,14 @@ class Trainer:
         if not prov.exists():
             raise SystemExit(f"init_from {path}: no provenance.json beside it; only this project's own runs can be fine-tuned")
         state = torch.load(path, map_location="cpu", weights_only=False)
-        if state["charset"] != self.codec.chars:
-            raise SystemExit(f"init_from {path}: different charset")
+        old = state["charset"]
+        if old != self.codec.chars[: len(old)]:
+            raise SystemExit(f"init_from {path}: different charset (new characters may only be appended)")
+        added = self.codec.chars[len(old):]
+        if added:  # grow the output layer; each new class starts as a copy of the class it looks like
+            state["model"] = grow_output(state["model"], self.model.state_dict(), len(old) + 1,
+                                         [LOOKS_LIKE.get(c) for c in added], {c: i + 1 for i, c in enumerate(old)})
+            print(f"init_from: {len(added)} new characters added to the model's output: {''.join(added)}")
         self.model.load_state_dict(state["model"])
         parent = json.loads(prov.read_text(encoding="utf-8"))
         self.init_from = {"checkpoint": str(path), "sha256": _sha256(path), "step": state["step"],

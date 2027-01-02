@@ -9,6 +9,8 @@ For every page it writes
 
 The kind of page (book, newspaper, handwriting on ruled paper) is found by trying all three and keeping the
 one that reads best; --type skips that. A tilted page is also read straightened, keeping the better reading.
+Urdu and Arabic lines are each written in their own letters, decided line by line; --language arabic (or urdu)
+writes every such line in that language's letters.
 Pages already read are skipped, so a stopped run can be repeated.
 Windows paths work with forward slashes (E:/folder). Pictures only: save PDF pages as images first.
 """
@@ -188,6 +190,8 @@ def main() -> None:
     ap.add_argument("pages", help="a picture or a folder of pictures")
     ap.add_argument("--out", help="folder for the text (default: <pages>_text next to it)")
     ap.add_argument("--type", choices=("auto", *TYPES), default="auto")
+    ap.add_argument("--language", choices=("auto", "urdu", "arabic"), default="auto",
+                    help="auto: each line's own letters decide whether it is Urdu or Arabic")
     ap.add_argument("--model", type=Path, default=ROOT / "runs/crnn_v2_ft_hand6_001/best.pt")
     ap.add_argument("--helper", type=Path, default=ROOT / "data/language/v1.bin")
     ap.add_argument("--no-helper", action="store_true", help="read without the language helper")
@@ -208,7 +212,8 @@ def main() -> None:
         return
     out.mkdir(parents=True, exist_ok=True)
     print("loading the model...", flush=True)
-    reader = Recognizer(args.model, helper=None if args.no_helper else args.helper)
+    reader = Recognizer(args.model, helper=None if args.no_helper else args.helper,
+                        language=None if args.language == "auto" else args.language)
     t0, bad, look, words, total, failed = time.time(), 0, 0, 0, 0, []
     bar = Bar("reading pages", len(todo), "pages", plain_every=10)
     for n, (path, name) in enumerate(todo, 1):

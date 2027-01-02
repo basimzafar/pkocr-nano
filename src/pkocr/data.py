@@ -58,7 +58,7 @@ def read_labels(path: Path) -> list[Line]:
     with path.open(encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
         for row in reader:
-            text = normalize(row["text"])
+            text = normalize(row["text"], row.get("script"))
             script = row.get("script") or ("english" if not has_arabic(text) else "urdu")
             visual = row.get("visual") or to_visual(text, rtl=script != "english")
             meta = {k: v for k, v in row.items() if k not in ("image", "text", "visual", "script")}
@@ -200,6 +200,9 @@ class LineDataset(torch.utils.data.Dataset):
             return self._width.copy()
         out = np.empty(len(self.lines), dtype=np.int32)
         for i, ln in enumerate(self.lines):
+            if ln.meta.get("width"):  # measured when the lines were imported (scripts/import_arabic.py)
+                out[i] = int(ln.meta["width"])
+                continue
             size = png_size(ln.image)
             if size is None or size[1] != self.height:  # not a PNG at the model height: load it to resize
                 out[i] = load_image(ln.image, self.height).shape[1]

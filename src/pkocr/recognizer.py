@@ -11,6 +11,7 @@ With the language helper (better readings; see pkocr.langhelp):
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -18,12 +19,17 @@ import torch
 
 from .codec import Codec, visual_to_text
 from .data import STRIDE, load_image
+from .textnorm import line_language, settle_language
 from .training import build_model
 from .wordmarks import HELPERS, READINGS, Word, signs, words_of
 
 
 class Recognizer:
-    def __init__(self, checkpoint: str | Path, device: str | None = None, helper: str | Path | None = None):
+    def __init__(self, checkpoint: str | Path, device: str | None = None, helper: str | Path | None = None,
+                 language: str | None = None):
+        """`language`: "arabic" or "urdu" writes every Urdu/Arabic line in that language's letters; None (auto)
+        lets each line's own letters decide (pkocr.textnorm.settle_language)."""
+        self.language = language
         state = torch.load(checkpoint, map_location="cpu", weights_only=False)
         self.codec = Codec(state["charset"])
         self.model = build_model(state["config"], self.codec)
@@ -64,12 +70,22 @@ class Recognizer:
         looked = self._look(images)
         visual = (self.helper.decode([lp for lp, _, _ in looked], **(helper_weights or {})) if self.helper
                   else [seen for _, seen, _ in looked])
-        return [(visual_to_text(v), float(np.mean(p)) if p else 0.0) for v, (_, _, p) in zip(visual, looked)]
+        return [(self.text_of(v), float(np.mean(p)) if p else 0.0) for v, (_, _, p) in zip(visual, looked)]
+
+    def text_of(self, visual: str) -> str:
+        """Model output (visual order) -> reading order, in one language's letters."""
+        return settle_language(visual_to_text(visual), self.language)
 
     def read_words(self, images: list[np.ndarray], helper_weights: dict | None = None) -> list[tuple[str, float, list[Word]]]:
         """(text, confidence, words in reading order with their chance of being right). Needs the helper."""
-        return [(visual_to_text(visual), float(np.mean(p)) if p else 0.0, words_of(visual, rows, others))
-                for visual, rows, others, p in self.word_signs(images, helper_weights)]
+        out = []
+        for visual, rows, others, p in self.word_signs(images, helper_weights):
+            lang = self.language or line_language(visual_to_text(visual))  # one choice for the line and its words
+            words = [replace(w, text=settle_language(w.text, lang),
+                             other=settle_language(w.other, lang) if w.other else None)
+                     for w in words_of(visual, rows, others)]
+            out.append((settle_language(visual_to_text(visual), lang), float(np.mean(p)) if p else 0.0, words))
+        return out
 
     def word_signs(self, images: list[np.ndarray], helper_weights: dict | None = None
                    ) -> list[tuple[str, np.ndarray, list[str | None], list[float]]]:

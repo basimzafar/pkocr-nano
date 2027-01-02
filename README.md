@@ -195,8 +195,9 @@ PRD.md                goals, scope and rules of the project
 
 Not in this repository: datasets, page scans, fonts and text collections. The trained model and the language
 helper are in the [v1.0 release](https://github.com/basimzafar/pkocr-nano/releases/tag/v1.0). The datasets (UTRSet-Real,
-UHWR, PUCIT-OHUL) belong to their authors and have their own terms, some of them non-commercial. Check those terms, or
-get permission, before using the datasets or models trained on them. Sources are listed in
+UHWR, PUCIT-OHUL, and for Arabic printed_500k and AMIDDA) belong to their authors and have their own terms, some of
+them non-commercial. Models trained on them are for non-commercial use. Check those terms, or get permission, before
+using the datasets or models trained on them. Sources are listed in
 [docs/data_sources.md](docs/data_sources.md).
 
 The code is released under the [MIT License](LICENSE). That covers the code only, not the datasets, fonts, text

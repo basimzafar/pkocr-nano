@@ -70,16 +70,19 @@ def log(msg: str) -> None:
     print(time.strftime("%H:%M:%S"), msg, flush=True)
 
 
-def read(data: bytes, name: str, model: str, kind: str, helper: bool) -> dict:
+def read(data: bytes, name: str, model: str, kind: str, helper: bool, language: str = "auto") -> dict:
     page = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if page is None:
         raise ValueError("This is not a picture the reader can open. Save PDF or HEIC pages as JPG or PNG first.")
     if kind not in ("auto", *TYPES):
         raise ValueError(f"unknown page kind: {kind}")
+    if language not in ("auto", "urdu", "arabic"):
+        raise ValueError(f"unknown language: {language}")
     t0 = time.time()
     with lock:
         rec = reader(model, helper)
-        log(f"reading {name} ({page.shape[1]}x{page.shape[0]}, {kind})...")
+        rec.language = None if language == "auto" else language
+        log(f"reading {name} ({page.shape[1]}x{page.shape[0]}, {kind}, language {language})...")
         found, blocks = read_page(rec, page, kind)
     lines = []
     for b, block in enumerate(blocks):
@@ -182,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/read":
                 self.answer(read(body, q.get("name", "page"), q.get("model", DEFAULT_MODEL), q.get("kind", "auto"),
-                                 q.get("helper", "1") == "1"))
+                                 q.get("helper", "1") == "1", q.get("language", "auto")))
             elif url.path == "/save":
                 self.answer(save(json.loads(body)))
             else:
@@ -225,6 +228,7 @@ textarea{width:100%;font:inherit;padding:8px;border:1px solid #bbb;border-radius
 <header><h1>PKoCR: try a page</h1>
 <label>Model <select id="model"></select></label>
 <label>Page <select id="kind"><option value="auto">find out</option><option value="book">book</option><option value="newspaper">newspaper</option><option value="handwriting">handwriting</option></select></label>
+<label>Language <select id="language"><option value="auto">Urdu / Arabic, line by line</option><option value="urdu">Urdu</option><option value="arabic">Arabic</option></select></label>
 <label><input type="checkbox" id="helper" checked> language helper</label>
 <button id="pick">Choose a page…</button><button id="again" disabled>Read again</button>
 <input type="file" id="file" accept="image/*" hidden></header>
@@ -271,7 +275,7 @@ async function start(f) {
   const tick = setInterval(() => status(`Reading ${f.name}… ${Math.round((Date.now() - t0) / 1000)} s (the first page also loads the model)`), 500);
   status(`Reading ${f.name}…`);
   try {
-    const q = new URLSearchParams({name: f.name || "page", model: $("#model").value, kind: $("#kind").value, helper: $("#helper").checked ? 1 : 0});
+    const q = new URLSearchParams({name: f.name || "page", model: $("#model").value, kind: $("#kind").value, language: $("#language").value, helper: $("#helper").checked ? 1 : 0});
     const r = await fetch("/read?" + q, {method: "POST", body: f});
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.statusText);
